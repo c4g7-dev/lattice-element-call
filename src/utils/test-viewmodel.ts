@@ -36,7 +36,7 @@ import {
 import { type MediaDevices } from "../state/MediaDevices";
 import { aliceRtcMember, localRtcMember } from "./test-fixtures";
 import { type RaisedHandInfo, type ReactionInfo } from "../reactions";
-import { constant } from "@element-hq/matrixrtc-sdk";
+import { type Behavior, constant } from "@element-hq/matrixrtc-sdk";
 import { map } from "rxjs";
 import { createCallFooterViewModel } from "../components/CallFooterViewModel";
 import { createSentCallNotification$ } from "../state/CallViewModel/CallNotificationLifecycle";
@@ -140,6 +140,11 @@ export function getBasicCallViewModelEnvironment(
   initialRtcMemberships: CallMembership[] = [localRtcMember, aliceRtcMember],
   mediaDevicesOverride?: MediaDevices,
   callViewModelOptions: Partial<CallViewModelOptions> = {},
+  /** The size of the space the call is drawn in; a fixed 1000 × 800 if not given */
+  viewSize$: Behavior<{ width: number; height: number }> = constant({
+    width: 1000,
+    height: 800,
+  }),
 ): {
   vm: CallViewModel;
   footerVm: ViewModel<FooterSnapshot>;
@@ -202,7 +207,7 @@ export function getBasicCallViewModelEnvironment(
       mediaDevices,
       muteStates,
       encryptionSystem: { kind: E2eeType.PER_PARTICIPANT },
-      viewSize$: constant({ width: 1000, height: 800 }),
+      viewSize$,
       handsRaisedSubject$: handRaisedSubject$,
       reactionsSubject$,
     },

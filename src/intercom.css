@@ -57,6 +57,12 @@ rather than blue-tinted */
   --cpd-color-gray-1300: #dcdce1;
   --cpd-color-gray-1400: #f0f0f3;
   --cpd-color-bg-canvas-default: #0a0a0c;
+  /* The resting background of menu items and secondary buttons is the
+     canvas's in Compound. Left at Compound's blue-tinted dark, every device
+     in a menu sat on a lighter band, and the space under a heading and
+     between sections showed as dark bands between them. */
+  --cpd-color-bg-action-secondary-rest: #0a0a0c;
+  --cpd-color-bg-action-tertiary-rest: #0a0a0c;
   --cpd-color-bg-subtle-secondary: #17171a;
   --cpd-color-bg-subtle-primary: #1f1f24;
   --video-tile-background: #1a1a1e;
@@ -71,9 +77,26 @@ rather than blue-tinted */
 /* A dialog of the call open in a host that gave the call's frame its whole
 window (see useHostOverlay): the call view stays where it was in that window,
 at the size it had, and the rest of the frame is see-through, so that the
-host shows under the dialog's backdrop. The view is a query container of its
-own then, so that what is laid out against the call's size does not take the
-window's instead. */
+host shows under the dialog's backdrop.
+
+The page is marked as soon as the dialog asks for the window, while the frame
+is still the call's size, and the rules below take effect by the frame's size
+alone: --intercom-pin-grown is above zero once the frame is larger than the
+call (--intercom-pin-width/height) by more than a pixel, and each clamp() is
+then its upper end, the place and size the host named; at the call's size it
+is zero, and the view fills the frame as it always does. So the first picture
+of the larger frame has the call in its place, before any script of the call
+has heard of the resize, and so has the first of the small frame after. The
+view is a query container of its own, so that what is laid out against the
+call's size does not take the window's instead, and the containing block of
+what is fixed inside it. */
+:root[data-intercom-overlay="pinned"] {
+  --intercom-pin-grown: max(
+    100vw - var(--intercom-pin-width) - 1px,
+    100vh - var(--intercom-pin-height) - 1px
+  );
+}
+
 :root[data-intercom-overlay="pinned"],
 :root[data-intercom-overlay="pinned"] > body {
   background: transparent !important;
@@ -81,13 +104,27 @@ window's instead. */
 
 :root[data-intercom-overlay="pinned"] #root {
   position: fixed;
-  inset-inline-start: var(--intercom-pin-x);
-  inset-block-start: var(--intercom-pin-y);
-  inline-size: var(--intercom-pin-width);
-  block-size: var(--intercom-pin-height) !important;
-  overflow: hidden;
+  left: clamp(0px, var(--intercom-pin-grown) * 10000, var(--intercom-pin-x));
+  top: clamp(0px, var(--intercom-pin-grown) * 10000, var(--intercom-pin-y));
+  inline-size: calc(
+    100vw -
+      clamp(
+        0px,
+        var(--intercom-pin-grown) * 10000,
+        100vw - var(--intercom-pin-width)
+      )
+  );
+  block-size: calc(
+    100vh -
+      clamp(
+        0px,
+        var(--intercom-pin-grown) * 10000,
+        100vh - var(--intercom-pin-height)
+      )
+  ) !important;
+  /* Clipped, not hidden: a hidden overflow could be scrolled by focus */
+  overflow: clip;
   background: var(--cpd-color-bg-canvas-default);
-  /* Whatever is fixed inside the call view is fixed to it, not to the frame */
   contain: layout;
   container: element-call / size;
 }

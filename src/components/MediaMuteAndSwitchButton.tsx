@@ -381,6 +381,8 @@ export const MediaMuteAndSwitchButton: FC<MediaMuteAndSwitchButtonProps> = ({
         hideChevron
         disabled={disabled}
         label={labelText(label, numbered)}
+        // The whole name, where the menu cuts it off
+        title={labelText(label, numbered)}
         Icon={
           // Inert, not aria-hidden: aria-hidden alone leaves it focusable.
           <span inert>

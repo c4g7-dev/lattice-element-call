@@ -36,22 +36,79 @@ Please see LICENSE in the repository root for full details.
   }
 }
 
-/* The width design sets: a long device name wraps. */
+/* The width design sets. A long device name is cut off with an ellipsis and
+   is whole in the item's tooltip: wrapped over three lines, one name was as
+   tall as three devices. */
 .menu {
   inline-size: 296px;
+}
+
+.menu [role^="menuitem"] [class*="label"] {
+  /* Compound places the label at the end of its column at its own width,
+     which a name on one line made wider than the menu. */
+  justify-self: stretch;
+  min-inline-size: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Its share of the measured call area: the menu is portalled out of the root,
    so CSS can't size it against the call. */
 .deviceList {
-  max-block-size: var(--device-list-max-height);
+  /* And never taller than the window leaves room for, with the menu's own
+     frame and the button it hangs on. */
+  max-block-size: min(
+    var(--device-list-max-height, 100dvh),
+    calc(100dvh - 160px)
+  );
   /* The raised headings stay raised within the list, under the menu's frame. */
   isolation: isolate;
+  /* Compound's scroll area fades the list out at its lower edge while there
+     is more below. */
 }
 
-/* Compound's heading rule heads each section; the design adds space below it. */
+/* A thin bar of the menu's own, in place of the system's with its arrows. */
+.deviceList,
+.deviceList * {
+  scrollbar-gutter: auto;
+}
+
+.deviceList::-webkit-scrollbar,
+.deviceList *::-webkit-scrollbar {
+  inline-size: 8px;
+  block-size: 8px;
+}
+
+.deviceList::-webkit-scrollbar-button,
+.deviceList *::-webkit-scrollbar-button {
+  display: none;
+}
+
+.deviceList::-webkit-scrollbar-track,
+.deviceList *::-webkit-scrollbar-track,
+.deviceList::-webkit-scrollbar-corner,
+.deviceList *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.deviceList::-webkit-scrollbar-thumb,
+.deviceList *::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-color: var(--cpd-color-bg-subtle-primary);
+  background-clip: padding-box;
+}
+
+.deviceList::-webkit-scrollbar-thumb:hover,
+.deviceList *::-webkit-scrollbar-thumb:hover {
+  background-color: var(--cpd-color-icon-tertiary);
+}
+
+/* Compound's heading rule heads each section. A little space below it: more
+   was an empty band between "Speaker" and the first speaker. */
 .menu h3 {
-  margin-block-end: var(--cpd-space-5x);
+  margin-block-end: var(--cpd-space-2x);
 }
 
 /* And more above a heading that follows another section. */

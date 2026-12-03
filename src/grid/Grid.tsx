@@ -31,7 +31,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import useMeasure from "react-use-measure";
 import classNames from "classnames";
 import { logger } from "matrix-js-sdk/lib/logger";
 
@@ -40,6 +39,11 @@ import { useMergedRefs } from "../useMergedRefs";
 import { TileWrapper } from "./TileWrapper";
 import { usePrefersReducedMotion } from "../usePrefersReducedMotion";
 import { useInitial } from "../useInitial";
+import {
+  callViewOrigin,
+  useCallViewMeasure,
+  useCallWindowHeight,
+} from "../useHostOverlay";
 import { type DragCallback } from "../state/layout-types";
 
 const MAX_ANIMATED_TILES = 50; // Capped for performance reasons
@@ -240,17 +244,14 @@ export function Grid<
   // To tell us when the layout has changed, the layout system increments its
   // data-generation attribute, which we watch with a MutationObserver.
 
-  const [gridRef1, gridBounds] = useMeasure();
+  // Measured from the call view's corner, and the window's height held, while
+  // a dialog has the host's whole window: the frame is the window's size then,
+  // the call is not, and which tiles are visible stays as it was
+  const [gridRef1, gridBounds] = useCallViewMeasure();
   const [gridRoot, gridRef2] = useState<HTMLElement | null>(null);
   const gridRef = useMergedRefs<HTMLElement>(gridRef1, gridRef2);
 
-  const windowHeight = useSyncExternalStore(
-    useCallback((onChange) => {
-      window.addEventListener("resize", onChange);
-      return (): void => window.removeEventListener("resize", onChange);
-    }, []),
-    useCallback(() => window.innerHeight, []),
-  );
+  const windowHeight = useCallWindowHeight();
   const orientation = useSyncExternalStore(
     useCallback((onChange) => {
       // Support for the change event is experimental
@@ -488,12 +489,16 @@ export function Grid<
       if (callback != null) {
         if (dragState.current === null) {
           const tileSpring = tileController.get();
+          // The pointer is in the frame's coordinates, the grid's bounds in
+          // the call view's
+          const origin = callViewOrigin(gridRoot?.ownerDocument ?? document);
           dragState.current = {
             tileId,
             tileX: tileSpring.x,
             tileY: tileSpring.y,
-            cursorX: initialX - gridBounds.x,
-            cursorY: initialY - gridBounds.y + scrollOffset.current,
+            cursorX: initialX - origin.x - gridBounds.left,
+            cursorY:
+              initialY - origin.y - gridBounds.top + scrollOffset.current,
           };
         }
 

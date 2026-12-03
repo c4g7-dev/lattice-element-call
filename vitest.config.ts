@@ -1,4 +1,4 @@
-import { defineConfig, mergeConfig } from "vitest/config";
+import { configDefaults, defineConfig, mergeConfig } from "vitest/config";
 import { playwright } from "@vitest/browser-playwright";
 import { vitePluginsConfig } from "./vite.config.ts";
 import { storybookTest } from "@storybook/addon-vitest/vitest-plugin";
@@ -28,6 +28,30 @@ export default defineConfig((configEnv) =>
                 "component/**/*.test.tsx",
                 "sdk/**/*.test.ts",
               ],
+              exclude: [...configDefaults.exclude, "src/**/*.browser.test.tsx"],
+            },
+          },
+          {
+            // Tests that need a real browser's layout: headless Chromium
+            plugins: vitePluginsConfig(configEnv).plugins!,
+            resolve: {
+              ...vitePluginsConfig(configEnv).resolve,
+              alias: {
+                ...vitePluginsConfig(configEnv).resolve?.alias,
+                // The test utilities' randomUUID, from the browser
+                crypto: path.resolve(dirname, "src/utils/browserCrypto.ts"),
+              },
+            },
+            test: {
+              name: "browser",
+              include: ["src/**/*.browser.test.tsx"],
+              setupFiles: ["src/vitest.browser.setup.ts"],
+              browser: {
+                enabled: true,
+                provider: playwright(),
+                headless: true,
+                instances: [{ browser: "chromium" }],
+              },
             },
           },
           {

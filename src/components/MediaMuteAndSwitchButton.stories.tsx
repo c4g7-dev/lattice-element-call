@@ -775,14 +775,17 @@ export const SpeakerAndMicrophoneSections: Story = {
       await expect(frame.right - box.right).toBeLessThanOrEqual(2);
     }
 
-    // The first device sits further below the rule than from the menu's edge.
-    // Asserted as a relationship, not pixels: the asymmetry is the design.
+    // The first device follows the rule closely: no empty band between the
+    // section's name and its first device.
     const control = document.body.querySelector("input[type='radio']")!;
     const ruleBottom = headings[0]
       .querySelector("h3")!
       .getBoundingClientRect().bottom;
+    const firstItem = document.body.querySelector("[role='menuitemradio']")!;
+    await expect(
+      firstItem.getBoundingClientRect().top - ruleBottom,
+    ).toBeLessThanOrEqual(8);
     const box = control.getBoundingClientRect();
-    await expect(box.top - ruleBottom).toBeGreaterThan(box.left - frame.left);
 
     // And a section stands further from the one above than from its own first
     // device.
@@ -796,8 +799,11 @@ export const SpeakerAndMicrophoneSections: Story = {
   },
 };
 
-/** A long name wraps rather than widening the menu, which design sets. */
-export const LongDeviceNameWraps: Story = {
+/**
+ * A long name neither widens the menu, which design sets, nor takes three
+ * lines: it is cut off with an ellipsis and whole in the item's tooltip.
+ */
+export const LongDeviceNameIsCutOff: Story = {
   args: {
     ...SpeakerAndMicrophoneSections.args,
     outputOptions: [
@@ -821,9 +827,21 @@ export const LongDeviceNameWraps: Story = {
 
     const menu = document.body.querySelector("[role='menu']")!;
     await expect(Math.round(menu.getBoundingClientRect().width)).toBe(296);
-    await expect(long.getBoundingClientRect().height).toBeGreaterThan(
-      short.getBoundingClientRect().height,
+    await expect(Math.round(long.getBoundingClientRect().height)).toBe(
+      Math.round(short.getBoundingClientRect().height),
     );
+    await expect(long).toHaveAttribute(
+      "title",
+      "Logitech BRIO 4K Ultra HD Pro Business Webcam Speakers (046d:085e)",
+    );
+    // Cut off within the item, not running out of it over the radio button
+    const label = within(long).getByText(/Logitech/);
+    const item = long.getBoundingClientRect();
+    const text = label.getBoundingClientRect();
+    await expect(text.left).toBeGreaterThanOrEqual(item.left);
+    await expect(text.right).toBeLessThanOrEqual(item.right);
+    await expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+    await expect(getComputedStyle(label).textOverflow).toBe("ellipsis");
   },
 };
 

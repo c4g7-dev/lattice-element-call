@@ -5,10 +5,13 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { distinctUntilChanged, map } from "rxjs";
 
 import { useRootElement } from "./RootElementContext";
+import { useHostBridge } from "./HostBridge";
+import { holdWhileOverlay$, hostOverlayOf } from "./useHostOverlay";
+import { overlayArm } from "./state/hostOverlay";
 import { useLatest } from "./useLatest";
 import { type ElementSize, observeElementSize$ } from "./utils/elementSize";
 
@@ -26,25 +29,35 @@ export function useRootSizeMatches(
   matches: (size: ElementSize) => boolean,
 ): boolean {
   const rootElement = useRootElement();
+  const overlay = hostOverlayOf(useHostBridge());
   // The latest predicate, so that an inline arrow does not resubscribe on
   // every render
   const latestMatches = useLatest(matches);
-  const [result, setResult] = useState(() =>
-    matches({
-      width: rootElement.clientWidth,
-      height: rootElement.clientHeight,
-    }),
+  // Held while a dialog of the call has the host's whole window: the root is
+  // the window's size then, the call is not
+  const size$ = useMemo(
+    () => holdWhileOverlay$(overlay, observeElementSize$(rootElement)),
+    [overlay, rootElement],
   );
+  const [result, setResult] = useState(() => {
+    // What size$ starts with, without observing the root for it
+    const own = overlayArm(overlay.state$.value);
+    return matches(
+      own === undefined
+        ? { width: rootElement.clientWidth, height: rootElement.clientHeight }
+        : { width: Math.round(own.width), height: Math.round(own.height) },
+    );
+  });
 
   useEffect(() => {
-    const subscription = observeElementSize$(rootElement)
+    const subscription = size$
       .pipe(
         map((size) => latestMatches.current(size)),
         distinctUntilChanged(),
       )
       .subscribe(setResult);
     return (): void => subscription.unsubscribe();
-  }, [rootElement, latestMatches]);
+  }, [size$, latestMatches]);
 
   return result;
 }

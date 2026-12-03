@@ -94,25 +94,62 @@ export type HostOverlayState = {
    * closing, until the frame is small again.
    */
   placement?: OverlayPlacement;
+  /**
+   * The size of the call's frame when the overlay was asked for, in CSS
+   * pixels: the size the call view keeps for as long as the overlay is not
+   * closed, whatever size the frame has in the meantime. It follows the
+   * host only where the call's place itself changed its size while the
+   * overlay was open (the host's window was resized).
+   */
+  own?: OverlaySize;
+  /**
+   * Where the call was pinned the last time: the place for a frame that
+   * grows before the host has said where the call is.
+   */
+  lastOrigin?: { x: number; y: number };
 };
 
+/** Within a pixel: what a frame of the call's size measures, rounded or not. */
+const sameSize = (a: OverlaySize, b: OverlaySize): boolean =>
+  Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
+
 /**
- * Where the call view is pinned inside its frame: at the place it had in the
- * host's window, once the frame has grown to that window's size. Before the
- * frame grew and after it shrank back the call fills it as always, so
- * neither step is ever drawn with the call in the wrong place, whichever of
- * the host's style change and its message arrives first.
+ * The place and size the call view is held at while the overlay is not
+ * closed, for the stylesheet to apply as soon as the frame is larger than
+ * the call (see `intercom.css`); undefined while it is closed.
+ *
+ * The rule is that the call view never changes its size or its place in the
+ * host's window because of the overlay: nothing in the call is laid out
+ * again, no tile moves. So from the moment the overlay is asked for until
+ * it is closed and the frame is small again, the view keeps the size it
+ * had (`own`), at the place the host named. It is set before the frame
+ * grows, and the stylesheet decides by the frame's size alone whether it
+ * applies: the frame that is drawn larger for the first time is drawn with
+ * the call in place, before any script of the call has seen it grow, and
+ * the one drawn small again is drawn as the call always is. Where the frame
+ * grows before the host's answer came the place is the one of the last
+ * time (or the frame's corner), and the size is right all the same.
+ */
+export function overlayArm(state: HostOverlayState): OverlayRect | undefined {
+  if (state.phase === "closed") return undefined;
+  const { placement } = state;
+  const own = state.own ?? placement?.rect;
+  if (own === undefined) return undefined;
+  const origin = placement?.rect ?? state.lastOrigin ?? { x: 0, y: 0 };
+  return { x: origin.x, y: origin.y, width: own.width, height: own.height };
+}
+
+/**
+ * Where the call view is drawn inside a frame of the given size: what the
+ * stylesheet makes of {@link overlayArm}. Undefined where the view fills the
+ * frame as always: the overlay is closed, or the frame has the call's size.
  */
 export function overlayPin(
   state: HostOverlayState,
   frame: OverlaySize,
 ): OverlayRect | undefined {
-  const { placement } = state;
-  if (placement?.rect === undefined) return undefined;
-  const sameSize =
-    Math.abs(frame.width - placement.window.width) <= 1 &&
-    Math.abs(frame.height - placement.window.height) <= 1;
-  return sameSize ? placement.rect : undefined;
+  const arm = overlayArm(state);
+  return arm === undefined || sameSize(frame, arm) ? undefined : arm;
 }
 
 export interface HostOverlay {
@@ -142,6 +179,8 @@ export const OVERLAY_SETTLE_MS = 400;
 export function createHostOverlay(
   channel: HostOverlayChannel | undefined,
   setTimer: (fn: () => void, ms: number) => unknown = setTimeout,
+  /** The size of the call's frame right now, in CSS pixels; undefined where there is none to ask */
+  frameSize: () => OverlaySize | undefined = (): undefined => undefined,
 ): HostOverlay {
   const state$ = new BehaviorSubject<HostOverlayState>({ phase: "closed" });
   const holders: { onDismiss?: () => void }[] = [];
@@ -151,12 +190,22 @@ export function createHostOverlay(
   let generation = 0;
   let subscription: Subscription | undefined;
 
-  const next = (state: HostOverlayState): void => state$.next(state);
+  let lastOrigin: { x: number; y: number } | undefined;
+  const next = (state: HostOverlayState): void => {
+    const rect = state.placement?.rect;
+    if (rect !== undefined) lastOrigin = { x: rect.x, y: rect.y };
+    state$.next(state.phase === "closed" ? state : { ...state, lastOrigin });
+  };
 
   const open = (): void => {
     if (channel === undefined) return;
     const mine = ++generation;
-    next({ phase: "opening" });
+    // The size the call has now is the size it keeps. Opened again before
+    // the frame was small again: the size it kept until now.
+    const before = state$.value;
+    const own =
+      before.phase === "closed" ? frameSize() : (before.own ?? frameSize());
+    next({ phase: "opening", own });
     queue = queue.then(async () => {
       if (mine !== generation) return;
       let placement: OverlayPlacement | undefined;
@@ -173,7 +222,7 @@ export function createHostOverlay(
       next(
         placement === undefined
           ? { phase: "closed" }
-          : { phase: "open", placement },
+          : { phase: "open", placement, own },
       );
     });
   };
@@ -188,7 +237,7 @@ export function createHostOverlay(
       next({ phase: "closed" });
       return;
     }
-    next({ phase: "closing", placement: before.placement });
+    next({ phase: "closing", placement: before.placement, own: before.own });
     queue = queue.then(async () => {
       await channel.close().catch(() => {});
       setTimer(() => {
@@ -207,10 +256,24 @@ export function createHostOverlay(
     } else if (state$.value.phase === "open") {
       // Without a placement the host took the overlay back (the call went
       // to a window of its own): the dialogs stay, inside the frame
+      const before = state$.value;
+      const was = before.placement?.rect;
+      const now = event.placement?.rect;
+      // The call's place changed its size (the host's window was resized):
+      // that is the call's new size. A place that only moved leaves it alone.
+      const resized =
+        was !== undefined && now !== undefined && !sameSize(was, now);
       next(
         event.placement === undefined
           ? { phase: "closed" }
-          : { phase: "open", placement: event.placement },
+          : {
+              phase: "open",
+              placement: event.placement,
+              own:
+                resized && before.own !== undefined
+                  ? { width: now.width, height: now.height }
+                  : before.own,
+            },
       );
     }
   });

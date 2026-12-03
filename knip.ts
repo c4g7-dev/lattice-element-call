@@ -33,6 +33,8 @@ export default {
     // Deliberately added prior to any component or business logic
     // implementation
     "src/state/ServiceInterruptionsViewModel.ts",
+    // Stands in for "crypto" in the browser tests (vitest.config.ts)
+    "src/utils/browserCrypto.ts",
   ],
   ignoreDependencies: [
     // Used in CSS

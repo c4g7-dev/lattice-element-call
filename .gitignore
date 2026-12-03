@@ -48,3 +48,7 @@ storybook-static
 # Claude
 /.claude/*
 !/.claude/skills/
+
+# Failure screenshots of the browser tests
+.vitest-attachments/
+__screenshots__/

@@ -13,6 +13,7 @@ import {
   type HostOverlayChannel,
   type OverlayEvent,
   type OverlayPlacement,
+  overlayArm,
   overlayPin,
   parseOverlayEvent,
   parseOverlayPlacement,
@@ -59,7 +60,7 @@ describe("the host's overlay", () => {
     const first = overlay.acquire();
     expect(overlay.state$.value.phase).toBe("opening");
     await flush();
-    expect(overlay.state$.value).toEqual({ phase: "open", placement });
+    expect(overlay.state$.value).toMatchObject({ phase: "open", placement });
     // A dialog opened from a dialog shares the overlay that is open
     const second = overlay.acquire();
     await flush();
@@ -74,7 +75,7 @@ describe("the host's overlay", () => {
     await flush();
     expect(host.calls).toEqual(["open", "close"]);
     // The place is kept until the frame is small again
-    expect(overlay.state$.value).toEqual({ phase: "closing", placement });
+    expect(overlay.state$.value).toMatchObject({ phase: "closing", placement });
     overlay.settled();
     expect(overlay.state$.value).toEqual({ phase: "closed" });
   });
@@ -168,7 +169,10 @@ describe("the host's overlay", () => {
       window: { width: 1000, height: 700 },
     };
     host.events$.next({ op: "layout", placement: resized });
-    expect(overlay.state$.value).toEqual({ phase: "open", placement: resized });
+    expect(overlay.state$.value).toMatchObject({
+      phase: "open",
+      placement: resized,
+    });
     host.events$.next({ op: "layout", placement: undefined });
     expect(overlay.state$.value).toEqual({ phase: "closed" });
   });
@@ -260,5 +264,212 @@ describe("what the host sends", () => {
     });
     expect(parseOverlayEvent({ op: "else" })).toBeUndefined();
     expect(parseOverlayEvent(undefined)).toBeUndefined();
+  });
+});
+
+describe("the call keeps its geometry for as long as the overlay is not closed", () => {
+  const own = { width: 700, height: 320 };
+  const small = own;
+  const large = placement.window;
+
+  /**
+   * Every size the call view is drawn at over one opening and closing of the
+   * overlay, with the frame growing and shrinking at the given steps.
+   */
+  async function drawnSizes(
+    growBeforeAnswer: boolean,
+  ): Promise<Array<{ width: number; height: number; x: number; y: number }>> {
+    let frame = small;
+    let answer: (p: OverlayPlacement) => void = () => {};
+    const events$ = new Subject<OverlayEvent>();
+    const host: HostOverlayChannel = {
+      open: async () =>
+        new Promise<OverlayPlacement>((resolve) => (answer = resolve)),
+      close: async () => Promise.resolve(),
+      events$,
+    };
+    let settle: () => void = () => {};
+    const overlay = createHostOverlay(
+      host,
+      (fn) => (settle = fn),
+      () => frame,
+    );
+    const drawn: Array<{
+      width: number;
+      height: number;
+      x: number;
+      y: number;
+    }> = [];
+    const draw = (): void => {
+      const pin = overlayPin(overlay.state$.value, frame);
+      // Without a pin the view fills the frame
+      drawn.push(pin ?? { x: 0, y: 0, ...frame });
+    };
+    draw();
+    const release = overlay.acquire();
+    draw();
+    await flush();
+    if (growBeforeAnswer) {
+      frame = large;
+      draw();
+      answer(placement);
+      await flush();
+      draw();
+    } else {
+      answer(placement);
+      await flush();
+      draw();
+      frame = large;
+      draw();
+    }
+    // The host's window is resized while the dialog is open, the call's place only moves
+    events$.next({
+      op: "layout",
+      placement: { rect: { ...placement.rect!, x: 320 }, window: large },
+    });
+    draw();
+    release();
+    draw();
+    await flush();
+    draw();
+    frame = small;
+    draw();
+    settle();
+    draw();
+    return drawn;
+  }
+
+  it.each([
+    ["the frame grows before the host's answer arrives", true],
+    ["the host's answer arrives before the frame grows", false],
+  ])("never draws the call at another size: %s", async (_name, growFirst) => {
+    const drawn = await drawnSizes(growFirst);
+    expect(drawn.length).toBeGreaterThan(8);
+    for (const rect of drawn) {
+      expect({ width: rect.width, height: rect.height }).toEqual(own);
+    }
+  });
+
+  it("puts the call at the host's place as soon as that is known, and where it was last time before", async () => {
+    const first = await drawnSizes(false);
+    // Small frame: at the frame's corner. Large frame: at the place the host named.
+    expect(first[0]).toMatchObject({ x: 0, y: 0 });
+    expect(first.some((r) => r.x === 300 && r.y === 48)).toBe(true);
+    expect(first.some((r) => r.x === 320 && r.y === 48)).toBe(true);
+
+    const state = {
+      phase: "opening",
+      own,
+      lastOrigin: { x: 300, y: 48 },
+    } as const;
+    expect(overlayPin(state, large)).toEqual({ x: 300, y: 48, ...own });
+    expect(overlayPin({ phase: "opening", own }, large)).toEqual({
+      x: 0,
+      y: 0,
+      ...own,
+    });
+    expect(overlayPin(state, small)).toBeUndefined();
+  });
+
+  it("takes a new size only from a place that changed its size", async () => {
+    const host = channel();
+    const overlay = createHostOverlay(
+      host.channel,
+      () => 0,
+      () => own,
+    );
+    overlay.acquire();
+    await flush();
+    expect(overlay.state$.value.own).toEqual(own);
+    host.events$.next({
+      op: "layout",
+      placement: {
+        rect: { x: 300, y: 48, width: 900, height: 400 },
+        window: { width: 1600, height: 900 },
+      },
+    });
+    expect(overlay.state$.value.own).toEqual({ width: 900, height: 400 });
+    expect(
+      overlayPin(overlay.state$.value, { width: 1600, height: 900 }),
+    ).toEqual({
+      x: 300,
+      y: 48,
+      width: 900,
+      height: 400,
+    });
+  });
+});
+
+describe("the call view is held from the moment the overlay is asked for", () => {
+  const own = { width: 700.5, height: 320 };
+
+  it("is set while the frame is still small, and applies only once it grows", async () => {
+    const host = channel();
+    const overlay = createHostOverlay(
+      host.channel,
+      () => 0,
+      () => own,
+    );
+    expect(overlayArm(overlay.state$.value)).toBeUndefined();
+    overlay.acquire();
+    // Before the host answered: at the frame's corner, at the call's size
+    expect(overlayArm(overlay.state$.value)).toEqual({ x: 0, y: 0, ...own });
+    expect(overlayPin(overlay.state$.value, own)).toBeUndefined();
+    await flush();
+    expect(overlayArm(overlay.state$.value)).toEqual({ x: 300, y: 48, ...own });
+    // Within a pixel of the call's size the frame is the call's
+    expect(
+      overlayPin(overlay.state$.value, { width: 701, height: 320.6 }),
+    ).toBeUndefined();
+    expect(overlayPin(overlay.state$.value, placement.window)).toEqual({
+      x: 300,
+      y: 48,
+      ...own,
+    });
+  });
+
+  it("keeps the size it had when a dialog opens again before the frame is small", async () => {
+    const host = channel();
+    let frame: { width: number; height: number } = own;
+    const overlay = createHostOverlay(
+      host.channel,
+      () => 0,
+      () => frame,
+    );
+    const release = overlay.acquire();
+    await flush();
+    frame = placement.window;
+    release();
+    expect(overlay.state$.value.phase).toBe("closing");
+    // The frame still has the window: what it measures now is not the call
+    overlay.acquire();
+    expect(overlay.state$.value.own).toEqual(own);
+    await flush();
+    expect(overlayArm(overlay.state$.value)).toEqual({ x: 300, y: 48, ...own });
+  });
+
+  it("is taken away once the overlay is closed", async () => {
+    const host = channel();
+    const overlay = createHostOverlay(
+      host.channel,
+      () => 0,
+      () => own,
+    );
+    const release = overlay.acquire();
+    await flush();
+    release();
+    await flush();
+    expect(overlayArm(overlay.state$.value)).toBeDefined();
+    overlay.settled();
+    expect(overlayArm(overlay.state$.value)).toBeUndefined();
+  });
+
+  it("goes by the host's place where the frame could not be measured", async () => {
+    const host = channel();
+    const overlay = createHostOverlay(host.channel, () => 0);
+    overlay.acquire();
+    expect(overlayArm(overlay.state$.value)).toBeUndefined();
+    await flush();
+    expect(overlayArm(overlay.state$.value)).toEqual(placement.rect);
   });
 });

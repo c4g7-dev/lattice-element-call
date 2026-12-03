@@ -50,6 +50,12 @@ import { VolumeOffSolidIcon } from "@vector-im/compound-design-tokens/assets/web
 import { useHostBridge } from "../HostBridge.ts";
 import { useRootElement } from "../RootElementContext";
 import { observeElementSize$ } from "../utils/elementSize";
+import {
+  callViewRootTop,
+  holdWhileOverlay$,
+  hostOverlayOf,
+  useCallViewMeasure,
+} from "../useHostOverlay";
 import styles from "./InCallView.module.css";
 import { GridTile } from "../tile/GridTile";
 import { type TileFocus, TileFocusContext } from "../tile/TileFocus";
@@ -217,7 +223,14 @@ export const ActiveCall: FC<ActiveCallProps> = (props) => {
         mediaDevices,
         muteStates: props.muteStates,
         encryptionSystem: props.e2eeSystem,
-        viewSize$: scope.behavior(observeElementSize$(rootElement)),
+        // Held while a dialog of the call has the host's whole window: the
+        // call keeps its size then, and its layout with it
+        viewSize$: scope.behavior(
+          holdWhileOverlay$(
+            hostOverlayOf(hostBridge),
+            observeElementSize$(rootElement),
+          ),
+        ),
         handsRaisedSubject$: reactionsReader.raisedHands$,
         reactionsSubject$: reactionsReader.reactions$,
       },
@@ -344,7 +357,9 @@ export const InCallView: FC<InCallViewProps> = ({
   useWakeLock();
 
   const containerRef1 = useRef<HTMLDivElement | null>(null);
-  const [containerRef2, bounds] = useMeasure();
+  // Measured from the call view's corner, which is not the frame's while a
+  // dialog has the host's whole window and the view is held in its place
+  const [containerRef2, bounds] = useCallViewMeasure();
   // Merge the refs so they can attach to the same element
   const containerRef = useMergedRefs(containerRef1, containerRef2);
 
@@ -356,7 +371,7 @@ export const InCallView: FC<InCallViewProps> = ({
   // moment as `bounds`, so that the two agree however the host has scrolled.
   const rootElement = useRootElement();
   const rootTop = useMemo(
-    () => rootElement.getBoundingClientRect().top,
+    () => callViewRootTop(rootElement),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rootElement, bounds],
   );

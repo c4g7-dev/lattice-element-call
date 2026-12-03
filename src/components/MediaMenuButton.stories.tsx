@@ -241,8 +241,11 @@ export const MicrophoneNotFoundWithSpeaker: Story = {
     await userEvent.click(
       within(canvasElement).getByRole("button", { name: "Microphone" }),
     );
+    // In the menu, not only in the button's hidden description
     await expect(
-      await within(document.body).findByText("No microphone found"),
+      await within(document.body).findByRole("menuitem", {
+        name: "No microphone found",
+      }),
     ).toBeInTheDocument();
   },
 };

@@ -5,13 +5,23 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { useEffect, useRef } from "react";
+import {
+  type RefCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Observable, distinctUntilChanged, fromEvent, map, merge } from "rxjs";
 
 import { type HostBridge, useHostBridge } from "./HostBridge";
 import {
   createHostOverlay,
   type HostOverlay,
   type OverlayRect,
+  type OverlaySize,
+  overlayArm,
   overlayPin,
 } from "./state/hostOverlay";
 import { useRootElement } from "./RootElementContext";
@@ -19,11 +29,22 @@ import { diag } from "./diagnostics/diag";
 
 const overlays = new WeakMap<HostBridge, HostOverlay>();
 
+/**
+ * The size of the frame the call is drawn in, to the fraction of a pixel:
+ * the size the call view is held at while a dialog has the host's window.
+ */
+function frameSizeOf(doc: Document): OverlaySize | undefined {
+  const { width, height } = doc.documentElement.getBoundingClientRect();
+  return width > 0 && height > 0 ? { width, height } : undefined;
+}
+
 /** The one overlay of a host: every dialog of the call shares it. */
 export function hostOverlayOf(bridge: HostBridge): HostOverlay {
   let overlay = overlays.get(bridge);
   if (overlay === undefined) {
-    overlay = createHostOverlay(bridge.overlay);
+    overlay = createHostOverlay(bridge.overlay, undefined, () =>
+      typeof document === "undefined" ? undefined : frameSizeOf(document),
+    );
     overlays.set(bridge, overlay);
   }
   return overlay;
@@ -51,21 +72,66 @@ export function useHostOverlay(open: boolean, onDismiss?: () => void): void {
 /** The attribute the stylesheet pins the call view by, on the page's root. */
 export const OVERLAY_PIN_ATTRIBUTE = "data-intercom-overlay";
 
-/** Marks the page as pinned and says where, or takes the mark away. */
+/** Sent on the document whenever the pin is set, moved or taken away. */
+export const OVERLAY_PIN_EVENT = "intercom-overlay-pin";
+
+/**
+ * Says where the call view is held while the overlay is not closed, or takes
+ * that away. The stylesheet applies it only while the frame is larger than
+ * the view (see `intercom.css`), so it can be set while the frame is small.
+ */
 export function applyOverlayPin(
   doc: Document,
   pin: OverlayRect | undefined,
 ): void {
   const root = doc.documentElement;
+  const before = root.getAttribute("style");
   if (pin === undefined) {
     root.removeAttribute(OVERLAY_PIN_ATTRIBUTE);
     for (const name of ["x", "y", "width", "height"])
       root.style.removeProperty(`--intercom-pin-${name}`);
-    return;
+  } else {
+    root.setAttribute(OVERLAY_PIN_ATTRIBUTE, "pinned");
+    for (const [name, value] of Object.entries(pin))
+      root.style.setProperty(`--intercom-pin-${name}`, `${value}px`);
   }
-  root.setAttribute(OVERLAY_PIN_ATTRIBUTE, "pinned");
-  for (const [name, value] of Object.entries(pin))
-    root.style.setProperty(`--intercom-pin-${name}`, `${value}px`);
+  if (root.getAttribute("style") !== before)
+    doc.dispatchEvent(new Event(OVERLAY_PIN_EVENT));
+}
+
+/** Whether the call view is held in place for the overlay. */
+const isArmed = (doc: Document): boolean =>
+  doc.documentElement.hasAttribute(OVERLAY_PIN_ATTRIBUTE);
+
+/** The call view the stylesheet holds in place: the page's #root. */
+const pinnedView = (doc: Document): HTMLElement | null =>
+  isArmed(doc) ? doc.getElementById("root") : null;
+
+/**
+ * Where the call view's top left corner is in its frame right now: the
+ * frame's corner, unless the view is held at its place in a frame that has
+ * the host's whole window.
+ */
+export function callViewOrigin(doc: Document): { x: number; y: number } {
+  const view = pinnedView(doc);
+  if (view === null) return { x: 0, y: 0 };
+  const { left, top } = view.getBoundingClientRect();
+  return { x: left, y: top };
+}
+
+/**
+ * The top of the element Element Call positions its fixed grid against, as
+ * {@link callViewOrigin} counts: the root element's, or the held call view's
+ * where the root element is the page around it.
+ */
+export function callViewRootTop(rootElement: HTMLElement): number {
+  const view = pinnedView(rootElement.ownerDocument);
+  if (view !== null && rootElement !== view && rootElement.contains(view))
+    return 0;
+  return (
+    rootElement.getBoundingClientRect().top -
+    callViewOrigin(rootElement.ownerDocument).y
+  );
 }
 
 /**
@@ -83,11 +149,10 @@ export function useHostOverlayPin(): void {
     let pinned = false;
     const update = (): void => {
       const state = overlay.state$.value;
-      const pin = overlayPin(state, {
-        width: view.innerWidth,
-        height: view.innerHeight,
-      });
-      applyOverlayPin(doc, pin);
+      // Set as soon as the overlay is asked for, while the frame is small
+      applyOverlayPin(doc, overlayArm(state));
+      const frame = frameSizeOf(doc);
+      const pin = frame === undefined ? undefined : overlayPin(state, frame);
       if (pinned !== (pin !== undefined)) {
         pinned = pin !== undefined;
         diag("host_overlay", { pinned, phase: state.phase });
@@ -103,4 +168,171 @@ export function useHostOverlayPin(): void {
       applyOverlayPin(doc, undefined);
     };
   }, [overlay, doc]);
+}
+
+const sameSize = (a: OverlaySize, b: OverlaySize): boolean =>
+  a.width === b.width && a.height === b.height;
+
+/**
+ * A size the call's layout reads (of its root element, of the window), held
+ * at the value it had for as long as the overlay holds the call view in
+ * place: while a dialog has the host's window the frame is that window's
+ * size, but the call is not, and nothing in it is laid out for the larger
+ * size. Where the call's own size changes in the meantime (the host's window
+ * was resized), the held size changes by as much.
+ */
+export function holdWhileOverlay$(
+  overlay: HostOverlay,
+  measure$: Observable<OverlaySize>,
+): Observable<OverlaySize> {
+  return new Observable<OverlaySize>((subscriber) => {
+    let last: OverlaySize | undefined;
+    let held: { size: OverlaySize; own: OverlaySize } | undefined;
+    let measuring: { unsubscribe(): void } | undefined;
+    const emit = (size: OverlaySize): void => {
+      if (last !== undefined && sameSize(last, size)) return;
+      last = size;
+      subscriber.next(size);
+    };
+    const states = overlay.state$.subscribe((state) => {
+      const own = overlayArm(state);
+      if (own === undefined) {
+        held = undefined;
+        measuring ??= measure$.subscribe({
+          next: emit,
+          error: (e) => subscriber.error(e),
+        });
+        return;
+      }
+      if (held === undefined) {
+        measuring?.unsubscribe();
+        measuring = undefined;
+        // Asked for before anything was measured: the frame's size then
+        const size = last ?? {
+          width: Math.round(own.width),
+          height: Math.round(own.height),
+        };
+        held = { size, own };
+      }
+      emit({
+        width: Math.round(held.size.width + own.width - held.own.width),
+        height: Math.round(held.size.height + own.height - held.own.height),
+      });
+    });
+    return (): void => {
+      states.unsubscribe();
+      measuring?.unsubscribe();
+    };
+  });
+}
+
+/** The window's size as the layout reads it: `innerWidth` × `innerHeight`. */
+function windowSize$(view: Window): Observable<OverlaySize> {
+  const read = (): OverlaySize => ({
+    width: view.innerWidth,
+    height: view.innerHeight,
+  });
+  return new Observable<OverlaySize>((subscriber) => {
+    subscriber.next(read());
+    return fromEvent(view, "resize").pipe(map(read)).subscribe(subscriber);
+  }).pipe(distinctUntilChanged(sameSize));
+}
+
+/**
+ * The window's height for the call's layout: `innerHeight`, held while a
+ * dialog has the host's window (see {@link holdWhileOverlay$}).
+ */
+export function useCallWindowHeight(): number {
+  const overlay = hostOverlayOf(useHostBridge());
+  const view = useRootElement().ownerDocument.defaultView ?? window;
+  const store = useMemo(() => {
+    const height$ = holdWhileOverlay$(overlay, windowSize$(view)).pipe(
+      map((size) => size.height),
+    );
+    let current = view.innerHeight;
+    // Read once, so that the first snapshot is the held one where it is held
+    height$.subscribe((height) => (current = height)).unsubscribe();
+    return {
+      subscribe: (onChange: () => void): (() => void) => {
+        const subscription = height$.subscribe((height) => {
+          current = height;
+          onChange();
+        });
+        return (): void => subscription.unsubscribe();
+      },
+      get: (): number => current,
+    };
+  }, [overlay, view]);
+  return useSyncExternalStore(store.subscribe, store.get);
+}
+
+/** An element's box as {@link useCallViewMeasure} gives it. */
+export interface CallViewBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+const NO_BOUNDS: CallViewBounds = {
+  left: 0,
+  top: 0,
+  right: 0,
+  bottom: 0,
+  width: 0,
+  height: 0,
+};
+
+const sameBounds = (a: CallViewBounds, b: CallViewBounds): boolean =>
+  a.left === b.left &&
+  a.top === b.top &&
+  a.right === b.right &&
+  a.bottom === b.bottom &&
+  a.width === b.width &&
+  a.height === b.height;
+
+/**
+ * Measures an element of the call view as `react-use-measure` does, but
+ * from the call view's top left corner rather than the frame's (see
+ * {@link callViewOrigin}): the same numbers whether or not a dialog has the
+ * host's window and the view is held at its place in it.
+ */
+export function useCallViewMeasure(): [
+  RefCallback<HTMLElement | null>,
+  CallViewBounds,
+] {
+  const [element, setElement] = useState<HTMLElement | null>(null);
+  const [bounds, setBounds] = useState<CallViewBounds>(NO_BOUNDS);
+  useEffect(() => {
+    if (element === null) return;
+    const doc = element.ownerDocument;
+    const view = doc.defaultView;
+    const measure = (): void => {
+      const rect = element.getBoundingClientRect();
+      const origin = callViewOrigin(doc);
+      const next: CallViewBounds = {
+        left: rect.left - origin.x,
+        top: rect.top - origin.y,
+        right: rect.right - origin.x,
+        bottom: rect.bottom - origin.y,
+        width: rect.width,
+        height: rect.height,
+      };
+      setBounds((current) => (sameBounds(current, next) ? current : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    const subscription = merge(
+      view === null ? [] : fromEvent(view, "resize"),
+      fromEvent(doc, OVERLAY_PIN_EVENT),
+    ).subscribe(measure);
+    return (): void => {
+      observer.disconnect();
+      subscription.unsubscribe();
+    };
+  }, [element]);
+  return [setElement, bounds];
 }
