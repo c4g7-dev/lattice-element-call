@@ -10,10 +10,12 @@ import { Subject } from "rxjs";
 
 import {
   createHostOverlay,
+  frameCoversWindow,
   type HostOverlayChannel,
   type OverlayEvent,
   type OverlayPlacement,
   overlayArm,
+  overlayHidesCall,
   overlayPin,
   parseOverlayEvent,
   parseOverlayPlacement,
@@ -222,6 +224,49 @@ describe("where the call view is pinned", () => {
         { width: 1280, height: 800 },
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("a call with no place in the host's window", () => {
+  const noPlace = { window: placement.window };
+
+  it("is left out of the picture while the overlay is not closed", () => {
+    // No size of its own when the dialog asked (folded away, out of sight),
+    // and none from the host
+    expect(overlayHidesCall({ phase: "opening" })).toBe(true);
+    expect(overlayHidesCall({ phase: "open", placement: noPlace })).toBe(true);
+    expect(overlayHidesCall({ phase: "closing", placement: noPlace })).toBe(
+      true,
+    );
+    expect(overlayHidesCall({ phase: "closed" })).toBe(false);
+  });
+
+  it("is drawn where it has a size or a place: a picture in a corner is", () => {
+    expect(overlayHidesCall({ phase: "open", placement })).toBe(false);
+    expect(
+      overlayHidesCall({
+        phase: "opening",
+        own: { width: 280, height: 210 },
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("a frame that covers the host's window", () => {
+  it("is the window's size, to a pixel", () => {
+    const open = { phase: "open", placement } as const;
+    expect(frameCoversWindow(open, { width: 1280, height: 800 })).toBe(true);
+    expect(frameCoversWindow(open, { width: 1279.5, height: 800.4 })).toBe(
+      true,
+    );
+    expect(frameCoversWindow(open, { width: 280, height: 210 })).toBe(false);
+    expect(frameCoversWindow(open, undefined)).toBe(false);
+  });
+
+  it("is none before the host has said how large its window is", () => {
+    expect(
+      frameCoversWindow({ phase: "opening" }, { width: 1280, height: 800 }),
+    ).toBe(false);
   });
 });
 

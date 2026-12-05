@@ -18,10 +18,12 @@ import { Observable, distinctUntilChanged, fromEvent, map, merge } from "rxjs";
 import { type HostBridge, useHostBridge } from "./HostBridge";
 import {
   createHostOverlay,
+  frameCoversWindow,
   type HostOverlay,
   type OverlayRect,
   type OverlaySize,
   overlayArm,
+  overlayHidesCall,
   overlayPin,
 } from "./state/hostOverlay";
 import { useRootElement } from "./RootElementContext";
@@ -69,6 +71,52 @@ export function useHostOverlay(open: boolean, onDismiss?: () => void): void {
   }, [open, overlay]);
 }
 
+/**
+ * Whether a dialog of the call can be shown now. Where the call has room for
+ * its dialogs (`inFrame`), always: the dialog asks for the host's window
+ * itself (see {@link useHostOverlay}). Where it has none (a picture in a
+ * corner of the host's window, folded away, not on screen), the host is asked
+ * for its whole window for as long as the dialog is `wanted`, and the answer
+ * is yes from the first frame that covers the window: the dialog is never
+ * drawn in the corner, and nothing of the call moves. A host with no window to
+ * give leaves the dialog waiting until the call has room for it.
+ * @param onDismiss the host's request to close the dialog before it is shown
+ */
+export function useDialogOverHost(
+  wanted: boolean,
+  inFrame: boolean,
+  onDismiss?: () => void,
+): boolean {
+  const overlay = hostOverlayOf(useHostBridge());
+  const doc = useRootElement().ownerDocument;
+  const dismiss = useRef(onDismiss);
+  useEffect(() => {
+    dismiss.current = onDismiss;
+  }, [onDismiss]);
+  const hold = wanted && !inFrame;
+  const [covering, setCovering] = useState(false);
+  useEffect(() => {
+    if (!hold) return;
+    const view = doc.defaultView;
+    const check = (): void => {
+      const state = overlay.state$.value;
+      setCovering(
+        state.phase === "open" && frameCoversWindow(state, frameSizeOf(doc)),
+      );
+    };
+    const release = overlay.acquire(() => dismiss.current?.());
+    const subscription = overlay.state$.subscribe(check);
+    view?.addEventListener("resize", check);
+    return (): void => {
+      subscription.unsubscribe();
+      view?.removeEventListener("resize", check);
+      release();
+      setCovering(false);
+    };
+  }, [hold, overlay, doc]);
+  return inFrame || (hold && covering);
+}
+
 /** The attribute the stylesheet pins the call view by, on the page's root. */
 export const OVERLAY_PIN_ATTRIBUTE = "data-intercom-overlay";
 
@@ -79,15 +127,20 @@ export const OVERLAY_PIN_EVENT = "intercom-overlay-pin";
  * Says where the call view is held while the overlay is not closed, or takes
  * that away. The stylesheet applies it only while the frame is larger than
  * the view (see `intercom.css`), so it can be set while the frame is small.
+ * @param hidden the call had no place in the host's window: none of it is
+ *   drawn while the frame covers the window (see `overlayHidesCall`)
  */
 export function applyOverlayPin(
   doc: Document,
   pin: OverlayRect | undefined,
+  hidden = false,
 ): void {
   const root = doc.documentElement;
   const before = root.getAttribute("style");
+  const attributeBefore = root.getAttribute(OVERLAY_PIN_ATTRIBUTE);
   if (pin === undefined) {
-    root.removeAttribute(OVERLAY_PIN_ATTRIBUTE);
+    if (hidden) root.setAttribute(OVERLAY_PIN_ATTRIBUTE, "hidden");
+    else root.removeAttribute(OVERLAY_PIN_ATTRIBUTE);
     for (const name of ["x", "y", "width", "height"])
       root.style.removeProperty(`--intercom-pin-${name}`);
   } else {
@@ -95,13 +148,16 @@ export function applyOverlayPin(
     for (const [name, value] of Object.entries(pin))
       root.style.setProperty(`--intercom-pin-${name}`, `${value}px`);
   }
-  if (root.getAttribute("style") !== before)
+  if (
+    root.getAttribute("style") !== before ||
+    root.getAttribute(OVERLAY_PIN_ATTRIBUTE) !== attributeBefore
+  )
     doc.dispatchEvent(new Event(OVERLAY_PIN_EVENT));
 }
 
 /** Whether the call view is held in place for the overlay. */
 const isArmed = (doc: Document): boolean =>
-  doc.documentElement.hasAttribute(OVERLAY_PIN_ATTRIBUTE);
+  doc.documentElement.getAttribute(OVERLAY_PIN_ATTRIBUTE) === "pinned";
 
 /** The call view the stylesheet holds in place: the page's #root. */
 const pinnedView = (doc: Document): HTMLElement | null =>
@@ -149,16 +205,21 @@ export function useHostOverlayPin(): void {
     let pinned = false;
     const update = (): void => {
       const state = overlay.state$.value;
+      const hidden = overlayHidesCall(state);
       // Set as soon as the overlay is asked for, while the frame is small
-      applyOverlayPin(doc, overlayArm(state));
+      applyOverlayPin(doc, overlayArm(state), hidden);
       const frame = frameSizeOf(doc);
-      const pin = frame === undefined ? undefined : overlayPin(state, frame);
-      if (pinned !== (pin !== undefined)) {
-        pinned = pin !== undefined;
-        diag("host_overlay", { pinned, phase: state.phase });
+      // A call that is not drawn is in the way of nothing while the frame
+      // does not cover the window (it has no size then, or is out of sight)
+      const grown = hidden
+        ? frameCoversWindow(state, frame)
+        : frame !== undefined && overlayPin(state, frame) !== undefined;
+      if (pinned !== grown) {
+        pinned = grown;
+        diag("host_overlay", { pinned, hidden, phase: state.phase });
       }
       // Closed and small again: nothing is left to keep in place
-      if (state.phase === "closing" && pin === undefined) overlay.settled();
+      if (state.phase === "closing" && !grown) overlay.settled();
     };
     const subscription = overlay.state$.subscribe(update);
     view.addEventListener("resize", update);
@@ -196,6 +257,14 @@ export function holdWhileOverlay$(
     };
     const states = overlay.state$.subscribe((state) => {
       const own = overlayArm(state);
+      if (own === undefined && overlayHidesCall(state)) {
+        // A call that is not on screen has no size to follow: whatever the
+        // frame measures while it covers the window, it stays at the last
+        held = undefined;
+        measuring?.unsubscribe();
+        measuring = undefined;
+        return;
+      }
       if (own === undefined) {
         held = undefined;
         measuring ??= measure$.subscribe({

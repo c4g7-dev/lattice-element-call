@@ -69,8 +69,9 @@ export function useShareControls(
   const openSettings = useCallback((): void => {
     const { toggle, sharing } = latest.current;
     if (!toggle) return;
-    // Where no dialog can be shown right now (the call is a small picture in
-    // a corner) it opens as soon as one can: the host shows the call first
+    // Where the call has no room for it (a small picture in a corner of the
+    // host, folded away) it opens over the host's whole window all the same,
+    // and the call stays where it is (see useDialogOverHost)
     setShareDialog(sharing ? "audio" : "settings");
   }, []);
   return useMemo(() => ({ press, openSettings }), [press, openSettings]);

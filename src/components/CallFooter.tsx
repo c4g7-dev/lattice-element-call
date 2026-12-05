@@ -30,6 +30,7 @@ import { ScreenShareDialog, ShareAudioDialog } from "./ScreenShareDialog";
 import { ShareSplitButton } from "./ShareSplitButton";
 import { useShareControls } from "./useShareControls";
 import { setShareDialog, shareDialog$ } from "../state/quickShare";
+import { useDialogOverHost } from "../useHostOverlay";
 
 export interface AudioOutputSwitcher {
   targetOutput: string;
@@ -126,6 +127,17 @@ export const CallFooter: FC<FooterProps> = ({
     toggleScreenSharing,
     sharingScreen ?? false,
     showModals,
+  );
+  // The share's dialogs, asked for here or by the host (the chevron of its
+  // panel): over the host's whole window wherever the call is, a picture in a
+  // corner included, without the call being moved to show them
+  const shareDialogWanted =
+    (sharingScreen === true && shareDialog === "audio") ||
+    (toggleScreenSharing !== undefined &&
+      !sharingScreen &&
+      shareDialog === "settings");
+  const showShareDialog = useDialogOverHost(shareDialogWanted, showModals, () =>
+    setShareDialog(null),
   );
   const buttons: JSX.Element[] = [];
 
@@ -255,12 +267,12 @@ export const CallFooter: FC<FooterProps> = ({
       {!hideControls && layoutSwitchVm && (
         <LayoutSwitch vm={layoutSwitchVm} className={styles.layout} />
       )}
-      {sharingScreen && showModals && shareDialog === "audio" && (
+      {shareDialogWanted && showShareDialog && shareDialog === "audio" && (
         <ShareAudioDialog open onDismiss={() => setShareDialog(null)} />
       )}
       {toggleScreenSharing !== undefined &&
-        showModals &&
-        !sharingScreen &&
+        shareDialogWanted &&
+        showShareDialog &&
         shareDialog === "settings" && (
           <ScreenShareDialog
             open

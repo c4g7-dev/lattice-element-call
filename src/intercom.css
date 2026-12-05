@@ -129,6 +129,27 @@ what is fixed inside it. */
   container: element-call / size;
 }
 
+/* The same for a call that had no place in the host's window when the dialog
+asked for it (folded away, or not on screen; see overlayHidesCall): none of
+it is drawn while the frame covers the window, and nothing in it is laid out
+at the window's size. It keeps the size it had, none, and the dialog is
+alone over the host. */
+:root[data-intercom-overlay="hidden"],
+:root[data-intercom-overlay="hidden"] > body {
+  background: transparent !important;
+}
+
+:root[data-intercom-overlay="hidden"] #root {
+  position: fixed;
+  left: 0;
+  top: 0;
+  inline-size: 0;
+  block-size: 0 !important;
+  overflow: clip;
+  visibility: hidden;
+  contain: layout;
+}
+
 /* The backdrop of a dialog: the darkest surface, without a tint, so that
 over the host the dimmed app and the dimmed call are one thing */
 [data-intercom-backdrop][data-intercom-backdrop] {

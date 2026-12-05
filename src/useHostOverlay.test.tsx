@@ -36,6 +36,7 @@ import {
   OVERLAY_PIN_EVENT,
   useCallViewMeasure,
   useCallWindowHeight,
+  useDialogOverHost,
   useHostOverlay,
   useHostOverlayPin,
 } from "./useHostOverlay";
@@ -322,6 +323,135 @@ describe("the call's layout inputs across a dialog that takes the host's window"
         rootTop: 0,
       }),
     ]);
+  });
+});
+
+describe("a dialog of a call that has no room for it", () => {
+  let page: ReturnType<typeof fakePage>;
+  let bridge: HostBridge;
+  let host: ReturnType<typeof fakeHost>;
+  let Wrapper: FC<PropsWithChildren>;
+  /** The call as a picture in a corner of the host's window */
+  const corner: OverlaySize = { width: 280, height: 210 };
+
+  beforeEach(() => {
+    page = fakePage();
+    host = fakeHost();
+    bridge = { ...nullHostBridge, overlay: host.channel };
+    Wrapper = ({ children }) =>
+      createElement(HostBridgeProvider, { value: bridge }, children);
+  });
+
+  afterEach(() => {
+    page.cleanup();
+  });
+
+  it("is shown at once where the call has room for it, which asks the host itself", () => {
+    const open = vi.spyOn(host.channel, "open");
+    const { result } = renderHook(() => useDialogOverHost(true, true), {
+      wrapper: Wrapper,
+    });
+    expect(result.current).toBe(true);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("asks the host for its window, and is shown from the first frame that covers it", async () => {
+    page.resize(corner);
+    const close = vi.spyOn(host.channel, "close");
+    const { result, rerender } = renderHook(
+      ({ wanted }) => {
+        useHostOverlayPin();
+        return useDialogOverHost(wanted, false);
+      },
+      { wrapper: Wrapper, initialProps: { wanted: true } },
+    );
+    // Not in the corner, not before the host answered
+    expect(result.current).toBe(false);
+    await act(flush);
+    expect(hostOverlayOf(bridge).state$.value.phase).toBe("open");
+    expect(result.current).toBe(false);
+    // The call stays at its size in the corner
+    const style = document.documentElement.style;
+    expect(style.getPropertyValue("--intercom-pin-width")).toBe("280px");
+    expect(style.getPropertyValue("--intercom-pin-height")).toBe("210px");
+    // The host gave the frame its window
+    page.resize(hostWindow);
+    expect(result.current).toBe(true);
+
+    // Closed: the window is given back
+    rerender({ wanted: false });
+    expect(result.current).toBe(false);
+    await act(flush);
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("is never shown in the corner where the host has no window to give", async () => {
+    page.resize(corner);
+    vi.spyOn(host.channel, "open").mockResolvedValue(undefined);
+    const { result } = renderHook(() => useDialogOverHost(true, false), {
+      wrapper: Wrapper,
+    });
+    await act(flush);
+    expect(hostOverlayOf(bridge).state$.value.phase).toBe("closed");
+    expect(result.current).toBe(false);
+  });
+
+  it("passes the host's Escape on before the dialog is there to take it", async () => {
+    page.resize(corner);
+    const onDismiss = vi.fn();
+    renderHook(() => useDialogOverHost(true, false, onDismiss), {
+      wrapper: Wrapper,
+    });
+    await act(flush);
+    host.events$.next({ op: "dismiss" });
+    expect(onDismiss).toHaveBeenCalled();
+  });
+
+  it("leaves a call that is not on screen out of the picture, at the size it had", async () => {
+    // Folded away: the frame has no size, and the host names no place
+    page.resize({ width: 0, height: 0 });
+    vi.spyOn(host.channel, "open").mockResolvedValue({ window: hostWindow });
+    const overlay = hostOverlayOf(bridge);
+    const measured$ = new BehaviorSubject<OverlaySize>({ width: 0, height: 0 });
+    const seen: OverlaySize[] = [];
+    const subscription = holdWhileOverlay$(overlay, measured$).subscribe((s) =>
+      seen.push(s),
+    );
+    const { result, rerender } = renderHook(
+      ({ wanted }) => {
+        useHostOverlayPin();
+        return useDialogOverHost(wanted, false);
+      },
+      { wrapper: Wrapper, initialProps: { wanted: true } },
+    );
+    expect(document.documentElement.getAttribute(OVERLAY_PIN_ATTRIBUTE)).toBe(
+      "hidden",
+    );
+    await act(flush);
+    page.resize(hostWindow);
+    measured$.next(hostWindow);
+    expect(result.current).toBe(true);
+    // Nothing is drawn, nothing is held in place, nothing is laid out anew
+    expect(document.documentElement.getAttribute(OVERLAY_PIN_ATTRIBUTE)).toBe(
+      "hidden",
+    );
+    expect(callViewOrigin(document)).toEqual({ x: 0, y: 0 });
+    expect(seen).toEqual([{ width: 0, height: 0 }]);
+
+    rerender({ wanted: false });
+    await act(flush);
+    // Kept while the frame still covers the window, gone once it does not
+    expect(document.documentElement.getAttribute(OVERLAY_PIN_ATTRIBUTE)).toBe(
+      "hidden",
+    );
+    measured$.next({ width: 0, height: 0 });
+    page.resize({ width: 0, height: 0 });
+    expect(document.documentElement.hasAttribute(OVERLAY_PIN_ATTRIBUTE)).toBe(
+      false,
+    );
+    expect(overlay.state$.value.phase).toBe("closed");
+    expect(seen).toEqual([{ width: 0, height: 0 }]);
+    subscription.unsubscribe();
   });
 });
 

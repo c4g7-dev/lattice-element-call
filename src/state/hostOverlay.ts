@@ -140,6 +140,34 @@ export function overlayArm(state: HostOverlayState): OverlayRect | undefined {
 }
 
 /**
+ * Whether the call view is left out of the picture while the overlay is not
+ * closed: the call had neither a size nor a place in the host's window when
+ * the overlay was asked for (it was folded away, or not shown at all). Its
+ * frame is the window's size for the dialog, and a call laid out at that size
+ * would be a view of the call the user never had; so none is drawn, nothing
+ * in it is laid out again, and what is around the dialog is the host.
+ */
+export function overlayHidesCall(state: HostOverlayState): boolean {
+  return state.phase !== "closed" && overlayArm(state) === undefined;
+}
+
+/**
+ * Whether a frame of the given size covers the host's window, as the host
+ * last told its size: what the frame of the call is from the moment the
+ * host gives it the window for a dialog until it takes the window back.
+ */
+export function frameCoversWindow(
+  state: HostOverlayState,
+  frame: OverlaySize | undefined,
+): boolean {
+  return (
+    state.placement !== undefined &&
+    frame !== undefined &&
+    sameSize(frame, state.placement.window)
+  );
+}
+
+/**
  * Where the call view is drawn inside a frame of the given size: what the
  * stylesheet makes of {@link overlayArm}. Undefined where the view fills the
  * frame as always: the overlay is closed, or the frame has the call's size.
