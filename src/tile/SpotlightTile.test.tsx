@@ -6,7 +6,13 @@ Please see LICENSE in the repository root for full details.
 */
 
 import { test, expect, vi } from "vitest";
-import { act, isInaccessible, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  isInaccessible,
+  render,
+  screen,
+} from "@testing-library/react";
 import { axe } from "vitest-axe";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@vector-im/compound-web";
@@ -21,7 +27,12 @@ import {
   mockRemoteMedia,
   mockRemoteScreenShare,
 } from "../utils/test";
-import { SpotlightTileViewModel } from "../state/TileViewModel";
+import {
+  ShareTileViewModel,
+  SpotlightTileViewModel,
+} from "../state/TileViewModel";
+import { FOCUS_CLICK_DELAY_MS, TileFocusContext } from "./TileFocus";
+import { type MediaViewModel } from "../state/media/MediaViewModel";
 import { constant } from "../state/Behavior";
 import {
   createRingingMedia,
@@ -212,4 +223,70 @@ test("SpotlightTile displays ringing media", async () => {
   // Now we time out ringing to Alice
   act(() => pickupState$.next("timeout"));
   screen.getByText("Call ended");
+});
+
+test("SpotlightTile shows its new first page when the page it showed is gone", () => {
+  // A share is shown, then the camera that was clicked takes its place
+  const share = mockRemoteScreenShare(
+    mockRtcMembership("@alice:example.org", "AAAA"),
+    { rawDisplayName: "Alice" },
+    [],
+  );
+  const bob = mockRemoteMedia(
+    mockRtcMembership("@bob:example.org", "BBBB"),
+    { rawDisplayName: "Bob" },
+    [],
+  );
+  const media$ = new BehaviorSubject<MediaViewModel[]>([share]);
+  render(
+    <SpotlightTile
+      vm={
+        new SpotlightTileViewModel(media$, constant(false), constant("solid"))
+      }
+      targetWidth={300}
+      targetHeight={200}
+      expanded={false}
+      onToggleExpanded={null}
+      showIndicators
+      showNameTags
+      showRingingStatus
+      focusable
+    />,
+  );
+  expect(isInaccessible(screen.getByText("Alice"))).toBe(false);
+  act(() => media$.next([bob]));
+  // Not hidden as a page out of view while the pager has yet to report
+  expect(isInaccessible(screen.getByText("Bob"))).toBe(false);
+});
+
+test("a share in a tile of its own is focused with a click", () => {
+  vi.useFakeTimers();
+  try {
+    const share = mockRemoteScreenShare(
+      mockRtcMembership("@alice:example.org", "AAAA"),
+      { rawDisplayName: "Alice" },
+      [],
+    );
+    const toggle = vi.fn();
+    render(
+      <TileFocusContext value={{ toggle }}>
+        <SpotlightTile
+          vm={new ShareTileViewModel(share)}
+          targetWidth={180}
+          targetHeight={135}
+          expanded={false}
+          onToggleExpanded={null}
+          showIndicators
+          showNameTags
+          showRingingStatus
+          focusable
+        />
+      </TileFocusContext>,
+    );
+    fireEvent.click(screen.getByTestId("videoTile"), { detail: 1 });
+    act(() => void vi.advanceTimersByTime(FOCUS_CLICK_DELAY_MS));
+    expect(toggle).toHaveBeenCalledExactlyOnceWith(`screen share:${share.id}`);
+  } finally {
+    vi.useRealTimers();
+  }
 });

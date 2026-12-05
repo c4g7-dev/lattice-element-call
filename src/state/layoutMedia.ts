@@ -113,6 +113,11 @@ export interface LayoutMediaInputs {
   focused?: string | null;
 }
 
+/** The name media is focused by: its kind and its ID. */
+export function focusKey(media: { type: string; id: string }): string {
+  return `${media.type}:${media.id}`;
+}
+
 /** The media of a focus key among what is in the call. */
 export function findFocusedMedia(
   focused: string | null | undefined,
@@ -121,8 +126,8 @@ export function findFocusedMedia(
 ): ScreenShareViewModel | UserMediaViewModel | undefined {
   if (!focused) return undefined;
   return (
-    screenShares.find((m) => `${m.type}:${m.id}` === focused) ??
-    grid.find((m) => `${m.type}:${m.id}` === focused)
+    screenShares.find((m) => focusKey(m) === focused) ??
+    grid.find((m) => focusKey(m) === focused)
   );
 }
 
@@ -142,14 +147,13 @@ export function computeLayoutMedia({
   screenShares = [],
   focused,
 }: LayoutMediaInputs): LayoutMedia {
-  // What the user clicked to see large goes before every other choice: the
-  // spotlight is theirs, and the other shares are a page away in it.
+  // What the user clicked to see large goes before every other choice, alone
+  // in the spotlight: as a page put before a share, the browser's scroll
+  // snapping would keep the share in view. The shares are tiles in the strip.
   const focusedMedia = findFocusedMedia(focused, screenShares, grid);
   if (focusedMedia !== undefined && windowMode !== "pip") {
-    const focusedSpotlight: MediaViewModel[] = [
-      focusedMedia,
-      ...screenShares.filter((m) => m !== focusedMedia),
-    ];
+    const focusedSpotlight: MediaViewModel[] = [focusedMedia];
+    const stripShares = screenShares.filter((m) => m !== focusedMedia);
     // The expand button of the spotlight works on what was clicked as well:
     // the strip goes and the user's own camera is a PiP (unless it is the
     // focused media itself)
@@ -160,11 +164,12 @@ export function computeLayoutMedia({
         pip === focusedMedia ? undefined : pip,
       );
     return windowMode === "narrow"
-      ? spotlightPortraitLayoutMedia(focusedSpotlight, grid)
+      ? spotlightPortraitLayoutMedia(focusedSpotlight, grid, stripShares)
       : spotlightLandscapeLayoutMedia(
           windowMode === "flat",
           focusedSpotlight,
           grid,
+          stripShares,
         );
   }
   // The equal grid is what it says whoever is in the call: no one-on-one
@@ -256,8 +261,15 @@ function spotlightLandscapeLayoutMedia(
   edgeToEdge: boolean,
   spotlight: MediaViewModel[],
   grid: UserMediaViewModel[],
+  screenShares?: ScreenShareViewModel[],
 ): SpotlightLandscapeLayoutMedia {
-  return { type: "spotlight-landscape", edgeToEdge, spotlight, grid };
+  return {
+    type: "spotlight-landscape",
+    edgeToEdge,
+    spotlight,
+    grid,
+    ...(screenShares && { screenShares }),
+  };
 }
 
 function oneOnOneMobileLayoutMedia(
@@ -275,6 +287,13 @@ function oneOnOneMobileLayoutMedia(
 function spotlightPortraitLayoutMedia(
   spotlight: MediaViewModel[],
   grid: UserMediaViewModel[],
+  screenShares?: ScreenShareViewModel[],
 ): SpotlightPortraitLayoutMedia {
-  return { type: "spotlight-portrait", edgeToEdge: false, spotlight, grid };
+  return {
+    type: "spotlight-portrait",
+    edgeToEdge: false,
+    spotlight,
+    grid,
+    ...(screenShares && { screenShares }),
+  };
 }

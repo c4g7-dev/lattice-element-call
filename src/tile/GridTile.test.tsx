@@ -5,8 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { test, expect } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { test, expect, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { axe } from "vitest-axe";
 import {
   RTC_CALL_INTENT_AUDIO,
@@ -29,6 +29,8 @@ import {
   createRingingMedia,
   type RingingMediaViewModel,
 } from "../state/media/RingingMediaViewModel";
+import { FOCUS_CLICK_DELAY_MS, TileFocusContext } from "./TileFocus";
+import { findFocusedMedia } from "../state/layoutMedia";
 
 global.IntersectionObserver = class MockIntersectionObserver {
   public observe(): void {}
@@ -155,3 +157,51 @@ test("GridTile displays ringing media", async () => {
   act(() => pickupState$.next("decline"));
   screen.getByText("Call ended");
 });
+
+test.each(["a remote member's camera", "our own camera"])(
+  "a click on the tile of %s focuses that media",
+  (who) => {
+    vi.useFakeTimers();
+    try {
+      const remote = mockRemoteMedia(
+        mockRtcMembership("@alice:example.org", "AAAA"),
+        { rawDisplayName: "Alice" },
+        [],
+      );
+      const own = mockLocalMedia(
+        mockRtcMembership("@me:example.org", "MMMM"),
+        { rawDisplayName: "Me" },
+        [],
+        mockMediaDevices({}),
+      );
+      const vm = who === "our own camera" ? own : remote;
+      const toggle = vi.fn();
+      render(
+        <TileFocusContext value={{ toggle }}>
+          <ReactionsSenderProvider vm={callVm} rtcSession={fakeRtcSession}>
+            <GridTile
+              vm={new GridTileViewModel(constant(vm))}
+              onOpenProfile={() => {}}
+              targetWidth={180}
+              targetHeight={135}
+              showSpeakingIndicators
+              showNameTags
+              showRingingStatus
+              showOutline={false}
+              focusable
+            />
+          </ReactionsSenderProvider>
+        </TileFocusContext>,
+      );
+      fireEvent.click(screen.getByTestId("videoTile"), { detail: 1 });
+      act(() => void vi.advanceTimersByTime(FOCUS_CLICK_DELAY_MS));
+      expect(toggle).toHaveBeenCalledOnce();
+      // The key names this media among the call's, and no other
+      expect(findFocusedMedia(toggle.mock.calls[0][0], [], [remote, own])).toBe(
+        vm,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

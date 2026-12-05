@@ -5,18 +5,32 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { constant } from "./Behavior.ts";
 import {
   type EqualGridLayout,
   type EqualGridLayoutMedia,
-  type EqualGridShareTile,
+  type ShareTile,
 } from "./layout-types.ts";
 import { type MediaViewModel } from "./media/MediaViewModel.ts";
 import { type TileStore } from "./TileStore";
-import { SpotlightTileViewModel } from "./TileViewModel.ts";
+import { ShareTileViewModel } from "./TileViewModel.ts";
 
 /** The share tiles made so far, so that a share keeps its tile across layouts. */
-export type EqualGridShareTiles = WeakMap<MediaViewModel, EqualGridShareTile>;
+export type ShareTiles = WeakMap<MediaViewModel, ShareTile>;
+
+/** A tile of its own for each of the screen shares, the same one as before. */
+export function shareTilesOf(
+  screenShares: readonly MediaViewModel[],
+  shareTiles: ShareTiles,
+): ShareTile[] {
+  return screenShares.map((share) => {
+    let tile = shareTiles.get(share);
+    if (tile === undefined) {
+      tile = { id: `share:${share.id}`, vm: new ShareTileViewModel(share) };
+      shareTiles.set(share, tile);
+    }
+    return tile;
+  });
+}
 
 /**
  * Produces the equal grid: one tile per member and one per screen share, all
@@ -25,30 +39,21 @@ export type EqualGridShareTiles = WeakMap<MediaViewModel, EqualGridShareTile>;
 export function equalGridLayout(
   media: EqualGridLayoutMedia,
   prevTiles: TileStore,
-  shareTiles: EqualGridShareTiles,
+  shareTiles: ShareTiles,
 ): [EqualGridLayout, TileStore] {
   // Every tile is visible, so none has to be moved up to be seen
   const update = prevTiles.from(Infinity);
   for (const mediaVm of media.grid) update.registerGridTile(mediaVm);
   const tiles = update.build();
 
-  const shares = media.screenShares.map((share) => {
-    let tile = shareTiles.get(share);
-    if (tile === undefined) {
-      tile = {
-        id: `share:${share.id}`,
-        vm: new SpotlightTileViewModel(
-          constant([share]),
-          constant(false),
-          constant("solid"),
-        ),
-      };
-      shareTiles.set(share, tile);
-    }
-    return tile;
-  });
-
-  return [{ type: "equal-grid", shares, grid: tiles.gridTiles }, tiles];
+  return [
+    {
+      type: "equal-grid",
+      shares: shareTilesOf(media.screenShares, shareTiles),
+      grid: tiles.gridTiles,
+    },
+    tiles,
+  ];
 }
 
 export interface EqualGridArrangement {

@@ -23,7 +23,7 @@ interface GridCSSProperties extends CSSProperties {
 /**
  * An implementation of the "spotlight portrait" layout, in which the spotlight
  * tile is shown across the top of the screen, and the grid of participants
- * scrolls behind it.
+ * (after any screen shares that have a tile of their own) scrolls behind it.
  */
 export const makeSpotlightPortraitLayout: CallLayout<
   SpotlightPortraitLayoutModel
@@ -63,7 +63,7 @@ export const makeSpotlightPortraitLayout: CallLayout<
       // TODO: We pretend that the minimum height is the width, because the
       // actual minimum height is difficult to calculate
       width,
-      model.grid.length,
+      model.shares.length + model.grid.length,
     );
     const withIndicators = useBehavior(model.spotlight.vm.media$).length > 1;
 
@@ -85,6 +85,14 @@ export const makeSpotlightPortraitLayout: CallLayout<
           })}
         />
         <div className={styles.grid}>
+          {model.shares.map((share) => (
+            <Slot
+              key={share.id}
+              className={styles.slot}
+              id={share.id}
+              model={share.vm}
+            />
+          ))}
           {model.grid.map((m) => (
             <Slot key={m.id} className={styles.slot} id={m.id} model={m} />
           ))}

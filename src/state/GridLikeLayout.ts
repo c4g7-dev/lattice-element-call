@@ -8,6 +8,7 @@ Please see LICENSE in the repository root for full details.
 import { type Layout, type LayoutMedia } from "./layout-types.ts";
 import { type TileStore } from "./TileStore";
 import { type FloatingTile } from "./FloatingTile.ts";
+import { type ShareTiles, shareTilesOf } from "./EqualGridLayout.ts";
 
 export type GridLikeLayoutType =
   | "grid"
@@ -24,8 +25,16 @@ export function gridLikeLayout(
   visibleTiles: number,
   setVisibleTiles: (value: number) => void,
   prevTiles: TileStore,
+  shareTiles: ShareTiles,
 ): [Layout & { type: GridLikeLayoutType }, TileStore] {
-  const update = prevTiles.from(visibleTiles);
+  // The shares come first in the strip and are counted among the visible tiles
+  const shares =
+    media.type === "grid"
+      ? undefined
+      : shareTilesOf(media.screenShares ?? [], shareTiles);
+  const update = prevTiles.from(
+    Math.max(0, visibleTiles - (shares?.length ?? 0)),
+  );
   if (media.spotlight !== undefined)
     update.registerSpotlight(
       media.spotlight,
@@ -41,6 +50,7 @@ export function gridLikeLayout(
         vm: tiles.spotlightTile,
         ...floatingSpotlightTile,
       },
+      ...(shares && { shares }),
       grid: tiles.gridTiles,
       setVisibleTiles,
     } as Layout & { type: GridLikeLayoutType },

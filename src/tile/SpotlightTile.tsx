@@ -449,7 +449,13 @@ export const SpotlightTile: FC<Props> = ({
   const maximised = useBehavior(vm.maximised$);
   const background = useBehavior(vm.background$);
   const media = useBehavior(vm.media$);
-  const [visibleId, setVisibleId] = useState<string | undefined>(media[0]?.id);
+  const [reportedVisibleId, setVisibleId] = useState<string | undefined>(
+    media[0]?.id,
+  );
+  // The observer reports only once the new pages are laid out
+  const visibleId = media.some((vm) => vm.id === reportedVisibleId)
+    ? reportedVisibleId
+    : media[0]?.id;
   const latestMedia = useLatest(media);
   const latestVisibleId = useLatest(visibleId);
   const visibleIndex = media.findIndex((vm) => vm.id === visibleId);

@@ -25,6 +25,7 @@ const spotlightExpanded: Layout = {
 const spotlightPortrait: Layout = {
   type: "spotlight-portrait",
   spotlight: { vm: spotlightTile },
+  shares: [],
   grid: [gridTile],
   setVisibleTiles: () => {},
 };

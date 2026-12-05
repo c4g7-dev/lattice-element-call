@@ -21,10 +21,8 @@ import {
  */
 export const FOCUS_CLICK_DELAY_MS = 220;
 
-/** The name a tile's media is focused by: its kind and its ID. */
-export function focusKey(media: { type: string; id: string }): string {
-  return `${media.type}:${media.id}`;
-}
+/** The name a tile's media is focused by, the one the layout finds it by. */
+export { focusKey } from "../state/layoutMedia";
 
 export interface TileFocus {
   /** Focuses the media of that key, or lets go of it when it is the focused one. */

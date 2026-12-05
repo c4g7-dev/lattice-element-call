@@ -31,6 +31,7 @@ import {
   mockMuteStates,
   MockRTCSession,
   mockRTCMember,
+  type MockTracks,
   testScope,
 } from "./test";
 import { type MediaDevices } from "../state/MediaDevices";
@@ -145,6 +146,9 @@ export function getBasicCallViewModelEnvironment(
     width: 1000,
     height: 800,
   }),
+  /** What each member publishes; nothing if not given */
+  tracksOf: (membership: CallMembership) => Behavior<MockTracks> = () =>
+    constant([]),
 ): {
   vm: CallViewModel;
   footerVm: ViewModel<FooterSnapshot>;
@@ -176,7 +180,7 @@ export function getBasicCallViewModelEnvironment(
                   (m) => m.userId === localRtcMember.userId,
                 ),
                 transportUrl: "https://example.com",
-                tracks$: constant([]),
+                tracks$: tracksOf(localRtcMember),
               })
             : null,
         ),
@@ -192,7 +196,7 @@ export function getBasicCallViewModelEnvironment(
                 membership,
                 roomMember: members.find((m) => m.userId === membership.userId),
                 transportUrl: "https://example.com",
-                tracks$: constant([]),
+                tracks$: tracksOf(membership),
               }),
             ),
         ),

@@ -11,6 +11,8 @@ import {
   chooseSpotlightSpeaker,
   computeLayoutMedia,
   computeSpotlight,
+  findFocusedMedia,
+  focusKey,
   type LayoutMediaInputs,
 } from "./layoutMedia";
 import { type LocalUserMediaViewModel } from "./media/LocalUserMediaViewModel";
@@ -285,6 +287,14 @@ describe("computeLayoutMedia with a focused tile", () => {
     desktop: true,
     screenShares: [],
   };
+  // Ann shares her screen: the spotlight layout shows it, the speaker is the PiP
+  const sharing: LayoutMediaInputs = {
+    ...base,
+    layoutMode: "spotlight",
+    spotlight: [share],
+    pip: ann,
+    screenShares: [share],
+  };
 
   it("puts the focused member in the spotlight with everyone in the strip", () => {
     expect(computeLayoutMedia({ ...base, focused: "user:ben" })).toEqual({
@@ -292,6 +302,7 @@ describe("computeLayoutMedia with a focused tile", () => {
       edgeToEdge: false,
       spotlight: [ben],
       grid: [me, ann, ben],
+      screenShares: [],
     });
   });
 
@@ -313,19 +324,82 @@ describe("computeLayoutMedia with a focused tile", () => {
     ).toMatchObject({ type: "spotlight-landscape", spotlight: [me] });
   });
 
-  it("tells a member's screen share from the member, and keeps other shares a page away", () => {
+  it.each([
+    { windowMode: "normal", type: "spotlight-landscape", edgeToEdge: false },
+    { windowMode: "flat", type: "spotlight-landscape", edgeToEdge: true },
+    { windowMode: "narrow", type: "spotlight-portrait", edgeToEdge: false },
+  ] as const)(
+    "makes a camera clicked while a share is spotlighted the only one large in a $windowMode window, the share a tile in the strip",
+    ({ windowMode, type, edgeToEdge }) => {
+      // A remote member's camera
+      expect(
+        computeLayoutMedia({ ...sharing, windowMode, focused: "user:ben" }),
+      ).toEqual({
+        type,
+        edgeToEdge,
+        spotlight: [ben],
+        grid: [me, ann, ben],
+        screenShares: [share],
+      });
+      // Our own camera
+      expect(
+        computeLayoutMedia({ ...sharing, windowMode, focused: "user:me" }),
+      ).toEqual({
+        type,
+        edgeToEdge,
+        spotlight: [me],
+        grid: [me, ann, ben],
+        screenShares: [share],
+      });
+      // And the camera of the one sharing
+      expect(
+        computeLayoutMedia({ ...sharing, windowMode, focused: "user:ann" }),
+      ).toMatchObject({ type, spotlight: [ann], screenShares: [share] });
+    },
+  );
+
+  it("makes a camera the large one when clicked while a share is the focused one", () => {
+    expect(
+      computeLayoutMedia({ ...sharing, focused: "screen share:ann" }),
+    ).toMatchObject({ spotlight: [share], screenShares: [] });
+    expect(
+      computeLayoutMedia({ ...sharing, focused: "user:ben" }),
+    ).toMatchObject({ spotlight: [ben], screenShares: [share] });
+  });
+
+  it("tells a member's screen share from the member, and puts the other shares in the strip", () => {
     const other = {
       type: "screen share",
       local: false,
       id: "ben",
     } as ScreenShareViewModel;
-    const inputs = { ...base, screenShares: [share, other] };
+    const inputs = {
+      ...sharing,
+      spotlight: [share, other],
+      screenShares: [share, other],
+    };
     expect(
       computeLayoutMedia({ ...inputs, focused: "screen share:ben" }),
-    ).toMatchObject({ spotlight: [other, share] });
+    ).toMatchObject({ spotlight: [other], screenShares: [share] });
     expect(
       computeLayoutMedia({ ...inputs, focused: "user:ann" }),
-    ).toMatchObject({ spotlight: [ann, share, other] });
+    ).toMatchObject({ spotlight: [ann], screenShares: [share, other] });
+    expect(computeLayoutMedia({ ...inputs, focused: "user:me" })).toMatchObject(
+      { spotlight: [me], screenShares: [share, other] },
+    );
+  });
+
+  it("finds whatever a tile is focused by: our own media, and each device of one member", () => {
+    const annPhone = {
+      type: "user",
+      local: false,
+      id: "ann:phone",
+    } as RemoteUserMediaViewModel;
+    const grid = [me, ann, annPhone];
+    expect(findFocusedMedia(focusKey(me), [share], grid)).toBe(me);
+    expect(findFocusedMedia(focusKey(ann), [share], grid)).toBe(ann);
+    expect(findFocusedMedia(focusKey(annPhone), [share], grid)).toBe(annPhone);
+    expect(findFocusedMedia(focusKey(share), [share], grid)).toBe(share);
   });
 
   it("uses the portrait spotlight in a narrow window and leaves a PiP alone", () => {
@@ -364,6 +438,19 @@ describe("computeLayoutMedia with a focused tile", () => {
       spotlight: [me],
       pip: undefined,
     });
+    // A camera expanded while a share is on: the camera alone fills it
+    expect(
+      computeLayoutMedia({
+        ...sharing,
+        spotlightExpanded: true,
+        focused: "user:ben",
+      }),
+    ).toEqual({
+      type: "spotlight-expanded",
+      edgeToEdge: false,
+      spotlight: [ben],
+      pip: ann,
+    });
     // A narrow window has no expand button: the portrait spotlight stays
     expect(
       computeLayoutMedia({
@@ -380,5 +467,12 @@ describe("computeLayoutMedia with a focused tile", () => {
       "grid",
     );
     expect(computeLayoutMedia({ ...base, focused: null }).type).toBe("grid");
+    // A share's strip goes with the focus
+    expect(computeLayoutMedia({ ...sharing, focused: null })).toEqual({
+      type: "spotlight-landscape",
+      edgeToEdge: false,
+      spotlight: [share],
+      grid: [me, ann, ben],
+    });
   });
 });

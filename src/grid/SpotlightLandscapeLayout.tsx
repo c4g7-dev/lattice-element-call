@@ -19,7 +19,8 @@ import { useBehavior } from "../useBehavior.ts";
 /**
  * An implementation of the "spotlight landscape" layout, in which the spotlight
  * tile takes up most of the space on the left, and the grid of participants is
- * shown as a scrolling rail on the right.
+ * shown as a scrolling rail on the right (after any screen shares that have a
+ * tile of their own).
  */
 export const makeSpotlightLandscapeLayout: CallLayout<
   SpotlightLandscapeLayoutModel
@@ -61,6 +62,14 @@ export const makeSpotlightLandscapeLayout: CallLayout<
       <div ref={ref} className={styles.layer}>
         <SpotlightSlot media$={model.spotlight.vm.media$} />
         <div className={styles.grid}>
+          {model.shares.map((share) => (
+            <Slot
+              key={share.id}
+              className={styles.slot}
+              id={share.id}
+              model={share.vm}
+            />
+          ))}
           {model.grid.map((m) => (
             <Slot key={m.id} className={styles.slot} id={m.id} model={m} />
           ))}

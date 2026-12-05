@@ -103,6 +103,7 @@ test("spotlight landscape layout", () =>
   snapshotLayout(makeSpotlightLandscapeLayout, {
     type: "spotlight-landscape",
     spotlight,
+    shares: [],
     grid,
     setVisibleTiles: () => {},
   }));
@@ -111,6 +112,7 @@ test("spotlight portrait layout", () =>
   snapshotLayout(makeSpotlightPortraitLayout, {
     type: "spotlight-portrait",
     spotlight,
+    shares: [],
     grid,
     setVisibleTiles: () => {},
   }));

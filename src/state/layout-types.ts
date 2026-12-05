@@ -8,9 +8,11 @@ Please see LICENSE in the repository root for full details.
 import { type LocalUserMediaViewModel } from "./media/LocalUserMediaViewModel.ts";
 import { type MediaViewModel } from "./media/MediaViewModel.ts";
 import { type RingingMediaViewModel } from "./media/RingingMediaViewModel.ts";
+import { type ScreenShareViewModel } from "./media/ScreenShareViewModel.ts";
 import { type UserMediaViewModel } from "./media/UserMediaViewModel.ts";
 import {
   type GridTileViewModel,
+  type ShareTileViewModel,
   type SpotlightTileViewModel,
 } from "./TileViewModel.ts";
 import { type Behavior } from "./Behavior.ts";
@@ -37,6 +39,11 @@ export interface SpotlightLandscapeLayoutMedia {
   edgeToEdge: boolean;
   spotlight: MediaViewModel[];
   grid: UserMediaViewModel[];
+  /**
+   * Screen shares with a tile of their own in the strip, ahead of the members:
+   * those not in the spotlight while a tile is focused.
+   */
+  screenShares?: ScreenShareViewModel[];
 }
 
 export interface SpotlightPortraitLayoutMedia {
@@ -44,6 +51,8 @@ export interface SpotlightPortraitLayoutMedia {
   edgeToEdge: false;
   spotlight: MediaViewModel[];
   grid: UserMediaViewModel[];
+  /** As in the landscape spotlight layout. */
+  screenShares?: ScreenShareViewModel[];
 }
 
 export interface SpotlightExpandedLayoutMedia {
@@ -131,6 +140,8 @@ export interface GridLayout {
 export interface SpotlightLandscapeLayout {
   type: "spotlight-landscape";
   spotlight: { vm: SpotlightTileViewModel };
+  /** Screen shares in the strip, before the members. */
+  shares: ShareTile[];
   grid: GridTileViewModel[];
   setVisibleTiles: (value: number) => void;
 }
@@ -138,6 +149,8 @@ export interface SpotlightLandscapeLayout {
 export interface SpotlightPortraitLayout {
   type: "spotlight-portrait";
   spotlight: { vm: SpotlightTileViewModel };
+  /** Screen shares in the strip, before the members. */
+  shares: ShareTile[];
   grid: GridTileViewModel[];
   setVisibleTiles: (value: number) => void;
 }
@@ -161,14 +174,14 @@ export interface OneOnOneMobileLayout {
 }
 
 /** A screen share as a tile among the others. */
-export interface EqualGridShareTile {
+export interface ShareTile {
   id: string;
-  vm: SpotlightTileViewModel;
+  vm: ShareTileViewModel;
 }
 
 export interface EqualGridLayout {
   type: "equal-grid";
-  shares: EqualGridShareTile[];
+  shares: ShareTile[];
   grid: GridTileViewModel[];
 }
 

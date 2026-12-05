@@ -77,7 +77,7 @@ import { spotlightExpandedLayout } from "../SpotlightExpandedLayout";
 import { oneOnOneDesktopLayout } from "../OneOnOneDesktopLayout";
 import { oneOnOneMobileLayout } from "../OneOnOneMobileLayout";
 import { pipLayout } from "../PipLayout";
-import { equalGridLayout, type EqualGridShareTiles } from "../EqualGridLayout";
+import { equalGridLayout, type ShareTiles } from "../EqualGridLayout";
 import {
   type RaisedHandInfo,
   type ReactionInfo,
@@ -1425,7 +1425,7 @@ export function createCallViewModel$(
   // which tiles are on screen, but to know which tiles are on screen we have to
   // first render a layout. To deal with this we assume initially that all tiles
   // are visible, and loop the data back into the layouts with a Subject.
-  const equalGridShareTiles: EqualGridShareTiles = new WeakMap();
+  const shareTiles: ShareTiles = new WeakMap();
   const visibleTiles$ = new Subject<number>();
   const setVisibleTiles = (value: number): void => visibleTiles$.next(value);
 
@@ -1454,8 +1454,12 @@ export function createCallViewModel$(
                 visibleTiles,
                 setVisibleTiles,
                 prevTiles,
+                shareTiles,
               );
-              overflowing = newTiles.gridTiles.length > visibleTiles;
+              overflowing =
+                newTiles.gridTiles.length +
+                  ("shares" in layout ? layout.shares.length : 0) >
+                visibleTiles;
               break;
             case "spotlight-expanded":
               [layout, newTiles] = spotlightExpandedLayout(
@@ -1484,7 +1488,7 @@ export function createCallViewModel$(
               [layout, newTiles] = equalGridLayout(
                 media,
                 prevTiles,
-                equalGridShareTiles,
+                shareTiles,
               );
               break;
             case "pip":

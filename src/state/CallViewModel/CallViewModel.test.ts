@@ -120,12 +120,15 @@ export interface SpotlightLandscapeLayoutSummary {
   type: "spotlight-landscape";
   spotlight: string[];
   grid: string[];
+  /** The screen shares in the strip, if any. */
+  shares?: string[];
 }
 
 export interface SpotlightPortraitLayoutSummary {
   type: "spotlight-portrait";
   spotlight: string[];
   grid: string[];
+  shares?: string[];
 }
 
 export interface SpotlightExpandedLayoutSummary {
@@ -187,11 +190,21 @@ function summarizeLayout$(l$: Observable<Layout>): Observable<LayoutSummary> {
         case "spotlight-landscape":
         case "spotlight-portrait":
           return combineLatest(
-            [l.spotlight.vm.media$, ...l.grid.map((vm) => vm.media$)],
-            (spotlight, ...grid) => ({
+            [
+              l.spotlight.vm.media$,
+              combineLatest([
+                constant(null),
+                ...l.shares.map((share) => share.vm.media$),
+              ]),
+              ...l.grid.map((vm) => vm.media$),
+            ],
+            (spotlight, [, ...shares], ...grid) => ({
               type: l.type,
               spotlight: spotlight.map((vm) => vm.id),
               grid: grid.map((vm) => vm.id),
+              ...(shares.length > 0 && {
+                shares: shares.flat().map((vm) => vm.id),
+              }),
             }),
           );
         case "spotlight-expanded":
@@ -476,6 +489,135 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
             expectedShowSpeakingMarbles,
             yesNo,
           );
+        },
+      );
+    });
+  });
+
+  test("a camera clicked while a share is spotlighted takes the spotlight, the share a tile in the strip", () => {
+    withTestScheduler(({ behavior, schedule, expectObservable }) => {
+      const aliceShare = `${aliceId}:0:screen-share`;
+      const bobKey = `user:${bobId}:0`;
+      const shareKey = `screen share:${aliceShare}`;
+      // Click Bob's camera, then the share in the strip, then Bob's camera
+      // while the share is the focused one, then Bob's camera again
+      const focusInputMarbles = "    -bsbb";
+      const expectedLayoutMarbles = "ababa";
+      const expectedFocusMarbles = " abcbn";
+      withCallViewModel(
+        {
+          remoteParticipants$: constant([aliceParticipant, bobParticipant]),
+          rtcMembers$: constant([localRtcMember, aliceRtcMember, bobRtcMember]),
+          sharingScreen: new Map([[aliceParticipant, behavior("y", yesNo)]]),
+        },
+        (vm) => {
+          schedule(focusInputMarbles, {
+            b: () => vm.toggleFocusedMedia(bobKey),
+            s: () => vm.toggleFocusedMedia(shareKey),
+          });
+          expectObservable(summarizeLayout$(vm.layout$)).toBe(
+            expectedLayoutMarbles,
+            {
+              a: {
+                type: "spotlight-landscape",
+                spotlight: [aliceShare],
+                grid: [`${localId}:0`, `${aliceId}:0`, `${bobId}:0`],
+              },
+              b: {
+                type: "spotlight-landscape",
+                spotlight: [`${bobId}:0`],
+                shares: [aliceShare],
+                grid: [`${localId}:0`, `${aliceId}:0`],
+              },
+            },
+          );
+          expectObservable(vm.focusedMedia$).toBe(expectedFocusMarbles, {
+            a: null,
+            b: bobKey,
+            c: shareKey,
+            n: null,
+          });
+        },
+      );
+    });
+  });
+
+  test("our own camera clicked while two shares are on takes the spotlight, both shares in the strip", () => {
+    withTestScheduler(({ behavior, schedule, expectObservable }) => {
+      const aliceShare = `${aliceId}:0:screen-share`;
+      const bobShare = `${bobId}:0:screen-share`;
+      const focusInputMarbles = "    -mb";
+      const expectedLayoutMarbles = "abc";
+      withCallViewModel(
+        {
+          remoteParticipants$: constant([aliceParticipant, bobParticipant]),
+          rtcMembers$: constant([localRtcMember, aliceRtcMember, bobRtcMember]),
+          sharingScreen: new Map([
+            [aliceParticipant, behavior("y", yesNo)],
+            [bobParticipant, behavior("y", yesNo)],
+          ]),
+        },
+        (vm) => {
+          schedule(focusInputMarbles, {
+            m: () => vm.toggleFocusedMedia(`user:${localId}:0`),
+            b: () => vm.toggleFocusedMedia(`screen share:${bobShare}`),
+          });
+          expectObservable(summarizeLayout$(vm.layout$)).toBe(
+            expectedLayoutMarbles,
+            {
+              a: {
+                type: "spotlight-landscape",
+                spotlight: [aliceShare, bobShare],
+                grid: [`${localId}:0`, `${aliceId}:0`, `${bobId}:0`],
+              },
+              // Our own tile stays in the strip as well, as it does whenever
+              // we are in the spotlight
+              b: {
+                type: "spotlight-landscape",
+                spotlight: [`${localId}:0`],
+                shares: [aliceShare, bobShare],
+                grid: [`${localId}:0`, `${aliceId}:0`, `${bobId}:0`],
+              },
+              c: {
+                type: "spotlight-landscape",
+                spotlight: [bobShare],
+                shares: [aliceShare],
+                grid: [`${localId}:0`, `${aliceId}:0`, `${bobId}:0`],
+              },
+            },
+          );
+        },
+      );
+    });
+  });
+
+  test("a camera clicked in a narrow window while a share is spotlighted takes the portrait spotlight", () => {
+    withTestScheduler(({ behavior, schedule, expectObservable }) => {
+      const aliceShare = `${aliceId}:0:screen-share`;
+      withCallViewModel(
+        {
+          remoteParticipants$: constant([aliceParticipant, bobParticipant]),
+          rtcMembers$: constant([localRtcMember, aliceRtcMember, bobRtcMember]),
+          sharingScreen: new Map([[aliceParticipant, behavior("y", yesNo)]]),
+          viewSize$: constant({ width: 500, height: 900 }),
+        },
+        (vm) => {
+          schedule("-b", {
+            b: () => vm.toggleFocusedMedia(`user:${bobId}:0`),
+          });
+          expectObservable(summarizeLayout$(vm.layout$)).toBe("ab", {
+            a: {
+              type: "spotlight-portrait",
+              spotlight: [aliceShare],
+              grid: [`${localId}:0`, `${aliceId}:0`, `${bobId}:0`],
+            },
+            b: {
+              type: "spotlight-portrait",
+              spotlight: [`${bobId}:0`],
+              shares: [aliceShare],
+              grid: [`${localId}:0`, `${aliceId}:0`],
+            },
+          });
         },
       );
     });

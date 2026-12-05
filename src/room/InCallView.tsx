@@ -91,7 +91,11 @@ import { makeEqualGridLayout } from "../grid/EqualGridLayout";
 import { makeSpotlightExpandedLayout } from "../grid/SpotlightExpandedLayout";
 import { makeSpotlightLandscapeLayout } from "../grid/SpotlightLandscapeLayout";
 import { makeSpotlightPortraitLayout } from "../grid/SpotlightPortraitLayout";
-import { GridTileViewModel, type TileViewModel } from "../state/TileViewModel";
+import {
+  GridTileViewModel,
+  ShareTileViewModel,
+  type TileViewModel,
+} from "../state/TileViewModel";
 import {
   ReactionsSenderProvider,
   useReactionsSender,
@@ -821,6 +825,7 @@ export const InCallView: FC<InCallViewProps> = ({
         const showSpeakingIndicators = useBehavior(vm.showSpeakingIndicators$);
         const showNameTags = useBehavior(vm.showNameTags$);
         const showRingingStatus = vm.ringingStatusLocation === "tile";
+        const shareTile = model instanceof ShareTileViewModel;
         const showOutline = useBehavior(
           model instanceof GridTileViewModel
             ? model.showOutline$
@@ -846,11 +851,12 @@ export const InCallView: FC<InCallViewProps> = ({
           <SpotlightTile
             ref={ref}
             vm={model}
-            expanded={spotlightExpanded}
-            onToggleExpanded={onToggleExpanded}
+            // Expanding works on the spotlight, not on a share's own tile
+            expanded={!shareTile && spotlightExpanded}
+            onToggleExpanded={shareTile ? null : onToggleExpanded}
             targetWidth={targetWidth}
             targetHeight={targetHeight}
-            showIndicators={showSpotlightIndicators}
+            showIndicators={!shareTile && showSpotlightIndicators}
             showNameTags={showNameTags}
             showRingingStatus={showRingingStatus}
             focusable={!contentObscured}
@@ -984,6 +990,16 @@ export const InCallView: FC<InCallViewProps> = ({
     [vm],
   );
   const focusedMedia = useBehavior(vm.focusedMedia$);
+  const stripHasShares =
+    (layout.type === "spotlight-landscape" ||
+      layout.type === "spotlight-portrait") &&
+    layout.shares.length > 0;
+  useEffect(() => {
+    // The strip may have been scrolled to reach the tile that was clicked,
+    // and the shares are at its head, to be clicked back to
+    if (focusedMedia !== null && stripHasShares && containerRef1.current)
+      containerRef1.current.scrollTop = 0;
+  }, [focusedMedia, stripHasShares]);
   useEffect(() => {
     if (focusedMedia === null) return;
     const onKeyDown = (e: KeyboardEvent): void => {

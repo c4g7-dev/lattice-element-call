@@ -7,7 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import { BehaviorSubject } from "rxjs";
 
-import { type Behavior } from "./Behavior";
+import { type Behavior, constant } from "./Behavior";
 import { type MediaViewModel } from "./media/MediaViewModel";
 import { type RingingMediaViewModel } from "./media/RingingMediaViewModel";
 import { type UserMediaViewModel } from "./media/UserMediaViewModel";
@@ -39,6 +39,16 @@ export class SpotlightTileViewModel {
     public readonly maximised$: Behavior<boolean>,
     public readonly background$: Behavior<"solid" | "transparent">,
   ) {}
+}
+
+/**
+ * A screen share in a tile of its own among the others (in the strip beside
+ * the spotlight, or in the equal grid) rather than in the spotlight.
+ */
+export class ShareTileViewModel extends SpotlightTileViewModel {
+  public constructor(share: MediaViewModel) {
+    super(constant([share]), constant(false), constant("solid"));
+  }
 }
 
 export type TileViewModel = GridTileViewModel | SpotlightTileViewModel;
