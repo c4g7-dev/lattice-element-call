@@ -21,10 +21,12 @@ import {
   screenShareAudioMix,
   screenShareAudioSource,
   screenShareConfigured,
+  screenShareCustomBitrate,
   screenShareCustomFramerate,
   screenSharePreset,
 } from "../settings/settings";
 import { shareAudioMixStatus$ } from "../state/shareAudioMixer";
+import { setServerShareBudget } from "../state/egressBudget";
 import { MediaDevicesContext } from "../MediaDevicesContext";
 import { mockMediaDevices } from "../utils/test";
 import { constant } from "../state/Behavior";
@@ -389,5 +391,38 @@ describe("the sources of the share that is on", () => {
     ).toBeDisabled();
     expect(screen.getByText(/only be changed by sharing again/)).toBeVisible();
     expect(screen.queryByTestId("screenshare_audio_sources")).toBeNull();
+  });
+});
+
+describe("the server's budget in the share dialog", () => {
+  beforeEach(() => {
+    screenSharePreset.setValue("sharp");
+    screenShareCustomBitrate.setValue(20);
+  });
+  afterEach(() => {
+    setServerShareBudget(null);
+    screenShareCustomBitrate.setValue(0);
+  });
+
+  it("says what the server limits the share to with the viewers there are", () => {
+    // 20 Mbit/s for 4 viewers: 5 each, below the 20 asked for
+    setServerShareBudget({ mbps: 20, viewers: 4 });
+    renderDialog(host());
+    expect(screen.getByTestId("screenshare_server_limit")).toHaveTextContent(
+      "Limited by the server to 5 Mbps",
+    );
+    // The configuration's warning is not the server's to give
+    expect(screen.queryByText(/ignores the server's budget/)).toBeNull();
+  });
+
+  it("says nothing where the server's budget leaves the share alone", () => {
+    setServerShareBudget({ mbps: 300, viewers: 2 });
+    renderDialog(host());
+    expect(screen.queryByTestId("screenshare_server_limit")).toBeNull();
+  });
+
+  it("says nothing without the server's budget", () => {
+    renderDialog(host());
+    expect(screen.queryByTestId("screenshare_server_limit")).toBeNull();
   });
 });

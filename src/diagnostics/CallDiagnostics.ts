@@ -21,6 +21,7 @@ import {
 } from "rxjs";
 
 import { type Behavior } from "../state/Behavior";
+import { type EgressBudget, type ServerLimits } from "../state/egressBudget";
 import {
   type CheckResult,
   carriesSound,
@@ -57,6 +58,8 @@ export interface ShareDiagnostics {
   /** The limits the egress budget last set, where there is a budget. */
   budget?: {
     mbps: number;
+    /** Whether the budget is the server's (its well-known) or the configuration's. */
+    source: EgressBudget["source"];
     viewers: number;
     maxBitrate: number;
     maxFramerate: number;
@@ -72,6 +75,8 @@ export interface DiagSample {
   micEnabled: boolean;
   cameraEnabled: boolean;
   share: ShareDiagnostics | undefined;
+  /** What the server's budget lowers our tracks to, where it does. */
+  serverLimits?: ServerLimits;
   tracks: TrackRecord[];
   checks: CheckResult[];
   /** The candidate pair the media runs over: ours to the server where we send. */
@@ -94,6 +99,8 @@ export interface CallDiagnosticsInputs {
   devices: Record<string, Behavior<Map<string, unknown>>>;
   /** Null while we share no screen. */
   share: () => ShareDiagnostics | undefined;
+  /** What the server's budget lowers our tracks to; nothing where it does not. */
+  serverLimits?: () => ServerLimits;
   intervalMs?: number;
 }
 
@@ -119,6 +126,7 @@ export function recordCallDiagnostics(
     cameraEnabled$,
     devices,
     share,
+    serverLimits,
     intervalMs = DIAG_STATS_INTERVAL_MS,
   }: CallDiagnosticsInputs,
 ): void {
@@ -246,6 +254,9 @@ export function recordCallDiagnostics(
         delete lastSoundAt[id];
       }
     const shareNow = share();
+    const limitsNow = serverLimits?.();
+    const limited =
+      limitsNow?.share !== undefined || limitsNow?.camera !== undefined;
     const checks = evaluateChecks(records, {
       now,
       micWanted: micEnabled$.value,
@@ -287,6 +298,7 @@ export function recordCallDiagnostics(
       micEnabled: micEnabled$.value,
       cameraEnabled: cameraEnabled$.value,
       share: shareNow,
+      ...(limited && { serverLimits: limitsNow }),
       tracks: records,
       checks,
       link,

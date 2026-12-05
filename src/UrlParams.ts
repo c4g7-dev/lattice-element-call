@@ -23,6 +23,10 @@ import {
 } from "./UrlConfiguration";
 import { redact } from "./utils/redact";
 import { type AloneTimeout, parseAloneTimeout } from "./state/aloneTimer";
+import {
+  EGRESS_BUDGET_URL_PARAM,
+  parseEgressBudgetMbps,
+} from "./state/egressBudget";
 
 // Moved to their own module, so that a host can import them without the rest
 // of this one; re-exported here as they always were
@@ -139,6 +143,14 @@ export interface UrlProperties {
    * (`autoLeave`), but after a countdown. Absent, nothing changes.
    */
   intercomAloneTimeout?: AloneTimeout;
+  /**
+   * InterCom: how much the media server may send for one of our tracks, to
+   * all of its viewers together, in Mbit/s (`intercomEgressBudgetMbps`). The
+   * host reads it from the homeserver's well-known (`io.lattice.media`); with
+   * it the screen share and the camera are capped by the number of viewers
+   * (see `EgressBudget`). Absent, nothing changes.
+   */
+  intercomEgressBudgetMbps?: number;
   /**
    * The rageshake submit URL. This is only used in the embedded package of Element Call.
    */
@@ -345,6 +357,9 @@ export const computeUrlParams = (search = "", hash = ""): UrlParams => {
     posthogUserId: parser.getParam("posthogUserId"),
     intercomAloneTimeout: isWidget
       ? parseAloneTimeout(parser.getParam("intercomAloneTimeout"))
+      : undefined,
+    intercomEgressBudgetMbps: isWidget
+      ? parseEgressBudgetMbps(parser.getParam(EGRESS_BUDGET_URL_PARAM))
       : undefined,
     rageshakeSubmitUrl: parser.getParam("rageshakeSubmitUrl"),
     sentryDsn: parser.getParam("sentryDsn"),

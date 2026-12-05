@@ -282,6 +282,7 @@
     "resolution_auto_short": "Auto (max 1440p)",
     "resolution_native": "Native (no cap)",
     "resolution_native_short": "Native",
+    "server_limit": "Limited by the server to {{mbps}} Mbps",
     "settings_button": "Screen share settings",
     "summary_audio_mix_one": "{{count}} audio source",
     "summary_audio_mix_other": "{{count}} audio sources",

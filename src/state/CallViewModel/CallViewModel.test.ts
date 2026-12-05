@@ -75,6 +75,7 @@ import {
   type VideoProcessor,
 } from "@element-hq/matrixrtc-sdk";
 import { type BackgroundEffectsState } from "../BackgroundEffects";
+import { serverShareBudget$ } from "../egressBudget";
 
 initializeWidget();
 
@@ -1864,5 +1865,77 @@ describe("a camera with a video processor", () => {
 
     expect(participation!.unpublish).not.toHaveBeenCalled();
     expect(participation!.publish).not.toHaveBeenCalled();
+  });
+});
+
+describe("the server's egress budget", () => {
+  const withCallViewModel = withCallViewModelInMode(MatrixRTCMode.Matrix_2_0);
+  const inCallWithTwoOthers = {
+    rtcMembers$: constant([localRtcMember, aliceRtcMember, bobRtcMember]),
+  };
+
+  const localCamera = (participation: RTCParticipation): LocalVideoMediaTrack =>
+    participation.localMember$.value?.tracks$.value?.find(
+      (track) => track.source === "camera",
+    ) as LocalVideoMediaTrack;
+
+  it("caps the camera's full layer by the viewers, and tells the share dialog", () => {
+    let participation: RTCParticipation | undefined;
+    let shown: unknown;
+    withCallViewModel(
+      inCallWithTwoOthers,
+      (_vm, _session, { rtcParticipation }) => {
+        participation = rtcParticipation;
+        shown = serverShareBudget$.value;
+      },
+      {
+        egressBudget: { mbps: 4, source: "server" },
+        cameraBitrate: 6_000_000,
+      },
+    );
+    // 4 Mbit/s for two viewers: 2 each
+    expect(localCamera(participation!).setEncodingLimits).toHaveBeenCalledWith({
+      maxBitrate: 2_000_000,
+    });
+    expect(shown).toEqual({ mbps: 4, viewers: 2 });
+  });
+
+  it("never raises the camera above what was chosen", () => {
+    let participation: RTCParticipation | undefined;
+    withCallViewModel(
+      inCallWithTwoOthers,
+      (_vm, _session, { rtcParticipation }) => {
+        participation = rtcParticipation;
+      },
+      {
+        egressBudget: { mbps: 1_000, source: "server" },
+        cameraBitrate: 1_700_000,
+      },
+    );
+    expect(localCamera(participation!).setEncodingLimits).toHaveBeenCalledWith({
+      maxBitrate: 1_700_000,
+    });
+  });
+
+  it("leaves the camera alone with the configuration's budget or none", () => {
+    for (const egressBudget of [
+      { mbps: 4, source: "config" as const },
+      undefined,
+    ]) {
+      let participation: RTCParticipation | undefined;
+      let shown: unknown;
+      withCallViewModel(
+        inCallWithTwoOthers,
+        (_vm, _session, { rtcParticipation }) => {
+          participation = rtcParticipation;
+          shown = serverShareBudget$.value;
+        },
+        { egressBudget, cameraBitrate: 6_000_000 },
+      );
+      expect(
+        localCamera(participation!).setEncodingLimits,
+      ).not.toHaveBeenCalled();
+      expect(shown).toBeNull();
+    }
   });
 });

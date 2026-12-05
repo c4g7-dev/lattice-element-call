@@ -113,11 +113,13 @@ const DiagnosticsPanel: FC<{ onClose: () => void }> = ({ onClose }) => {
 function summary(sample: DiagSample | null): string {
   if (sample === null) return "";
   const budget = sample.share?.budget;
+  const cameraLimit = sample.serverLimits?.camera;
   return [
     sample.state,
     `${sample.viewers} remote`,
     budget &&
-      `cap ${mbps(budget.maxBitrate)} @ ${budget.maxFramerate} fps (${budget.mbps} Mbps / ${budget.viewers})`,
+      `cap ${mbps(budget.maxBitrate)} @ ${budget.maxFramerate} fps (${budget.source} ${budget.mbps} Mbps / ${budget.viewers})`,
+    cameraLimit !== undefined && `camera cap ${mbps(cameraLimit)}`,
   ]
     .filter(Boolean)
     .join(" · ");

@@ -342,6 +342,29 @@ describe("UrlParams", () => {
       ).toBeUndefined();
     });
 
+    it("takes the server's egress budget from the host", () => {
+      const withBudget = (value: string): unknown =>
+        computeUrlParams(
+          `?intent=join_existing&widgetId=1234&parentUrl=parent.org&intercomEgressBudgetMbps=${value}`,
+        ).intercomEgressBudgetMbps;
+      expect(withBudget("80")).toBe(80);
+      expect(withBudget("12.5")).toBe(12.5);
+      expect(withBudget("-80")).toBeUndefined();
+      expect(withBudget("lots")).toBeUndefined();
+      expect(withBudget("1e12")).toBeUndefined();
+      // Not handed over: no budget of the server's
+      expect(
+        computeUrlParams(
+          "?intent=join_existing&widgetId=1234&parentUrl=parent.org",
+        ).intercomEgressBudgetMbps,
+      ).toBeUndefined();
+      // Only a host can hand it over
+      expect(
+        computeUrlParams("?intent=join_existing&intercomEgressBudgetMbps=80")
+          .intercomEgressBudgetMbps,
+      ).toBeUndefined();
+    });
+
     it("accepts join_existing", () => {
       expect(
         computeUrlParams(

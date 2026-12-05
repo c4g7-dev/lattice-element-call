@@ -7,6 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import { diag } from "./diag";
 import { selectedPair, type TrackRecord } from "./trackStats";
+import { type ServerLimits } from "../state/egressBudget";
 
 /** How good the connection to the call is, as the host draws it: three, two or one bar. */
 export type ConnQuality = "good" | "fair" | "poor";
@@ -131,6 +132,8 @@ export interface ConnSummary {
   transport?: ConnTransport;
   audio?: { codec?: string; bitrate?: number };
   share?: { width?: number; height?: number; fps?: number; bitrate?: number };
+  /** What the server's budget lowers our tracks to, bits per second. */
+  serverLimit?: ServerLimits;
 }
 
 const known = (value: number | undefined): value is number =>
@@ -163,9 +166,11 @@ function weighted(
 export function summarizeConnection({
   tracks,
   link,
+  serverLimits,
 }: {
   tracks: TrackRecord[];
   link?: ConnLink;
+  serverLimits?: ServerLimits;
 }): ConnSummary {
   const sent = tracks.filter((track) => track.dir === "send");
   const received = tracks.filter((track) => track.dir === "recv");
@@ -198,6 +203,14 @@ export function summarizeConnection({
         fps: share.fps,
         bitrate: share.bitrate,
       }),
+    serverLimit:
+      serverLimits &&
+      (serverLimits.share !== undefined || serverLimits.camera !== undefined)
+        ? dropUndefined({
+            share: serverLimits.share,
+            camera: serverLimits.camera,
+          })
+        : undefined,
   });
 }
 
@@ -218,6 +231,11 @@ export type HostConnDetail = {
   audio?: { codec?: string; bitrate?: number };
   /** The screen share as it is sent, while there is one */
   share?: { width?: number; height?: number; fps?: number; bitrate?: number };
+  /**
+   * What the server's budget (`io.lattice.media` in its well-known) lowers
+   * the screen share and the camera to, bits per second; only where it does.
+   */
+  server_limit?: { share?: number; camera?: number };
 };
 
 /**
@@ -312,6 +330,7 @@ export function createConnReporter(
               ...summary.share,
               fps: round(summary.share.fps, 1),
             },
+            server_limit: summary.serverLimit,
           }),
         })
       : dropUndefined({

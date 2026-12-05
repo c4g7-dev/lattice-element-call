@@ -91,6 +91,13 @@ import {
   screenShareLimitsForBudget,
   screenShareRequest,
 } from "../screenShareOptions";
+import {
+  type EgressBudget,
+  PIXELS_1080P,
+  type ServerLimits,
+  serverBudgetBitrate,
+  setServerShareBudget,
+} from "../egressBudget";
 import { type HostParticipantState, hostParticipants$ } from "../hostCallState";
 import { type SoundRoster, soundRoster } from "../callEventSounds";
 import { shareAudioMix, shareAudioMode } from "../shareAudioSink";
@@ -249,10 +256,17 @@ export interface CallViewModelOptions {
    */
   capture?: CaptureSettings;
   /**
-   * How much the media server may send for screen shares, in Mbit/s, shared
-   * between the viewers of ours; 0 or nothing for no budget.
+   * How much the media server may send for one of our tracks, to all of its
+   * viewers together, and where that comes from (see {@link EgressBudget});
+   * nothing for no budget.
    */
-  screenShareEgressBudgetMbps?: number;
+  egressBudget?: EgressBudget;
+  /**
+   * The bitrate of the camera's full layer as chosen (the advanced camera
+   * settings, or the configuration), which the server's budget may lower and
+   * never raise.
+   */
+  cameraBitrate?: number;
   /** The background effects state (preparing, supported...) including the processor itself. */
   backgroundEffectsState$?: Behavior<BackgroundEffectsState>;
   /**
@@ -1640,6 +1654,8 @@ export function createCallViewModel$(
   let screenShareSettings: VideoCaptureSettings | undefined;
   let screenShareAudioAsked = false;
   let screenShareBudget: ShareDiagnostics["budget"];
+  // What the server's budget lowers our tracks to, for the host's card
+  const serverLimits: ServerLimits = {};
   const startingScreenShare = (mix?: MediaStreamTrack): PublishRequest => {
     // The developer settings win; otherwise what the share menu says now
     const request: Extract<PublishRequest, { source: "screenShare" }> = {
@@ -1694,23 +1710,26 @@ export function createCallViewModel$(
       videoInput: mediaDevices.videoInput.available$,
     },
     share: shareDiagnostics,
+    serverLimits: () => ({ ...serverLimits }),
   });
 
   // The SFU sends a copy of our share to every viewer: its bitrate follows
   // the number of them so that the server stays within its uplink
-  const egressBudgetMbps = options.screenShareEgressBudgetMbps ?? 0;
-  if (egressBudgetMbps > 0)
-    combineLatest([
-      screenShare$,
-      rtcParticipation.remoteMembers$.pipe(
-        map((members) => members.length),
-        distinctUntilChanged(),
-      ),
-    ])
+  const budget = options.egressBudget;
+  const fromServer = budget?.source === "server";
+  const viewers$ = rtcParticipation.remoteMembers$.pipe(
+    map((members) => members.length),
+    distinctUntilChanged(),
+  );
+  if (budget !== undefined)
+    combineLatest([screenShare$, viewers$])
       .pipe(scope.bind())
       .subscribe(([track, viewers]) => {
         const settings = screenShareSettings;
-        if (track === undefined || settings === undefined) return;
+        if (track === undefined || settings === undefined) {
+          serverLimits.share = undefined;
+          return;
+        }
         const size = track.dimensions();
         const scale = screenShareScale(settings, size);
         const bitrate = screenShareBitrate(settings, size);
@@ -1720,18 +1739,24 @@ export function createCallViewModel$(
           framerate: settings.maxFramerate ?? 30,
           pixels: (size.width * size.height) / (scale * scale),
           viewers,
-          budgetMbps: egressBudgetMbps,
+          budgetMbps: budget.mbps,
+          fromServer,
           custom: settings.maxBitrate !== undefined,
         });
         logger.info(
-          `Screen share for ${viewers} viewer(s) within ${egressBudgetMbps} Mbps: ${limits.maxBitrate} bps, ${limits.maxFramerate} fps`,
+          `Screen share for ${viewers} viewer(s) within the ${budget.source}'s ${budget.mbps} Mbps: ${limits.maxBitrate} bps, ${limits.maxFramerate} fps`,
         );
         screenShareBudget = {
-          mbps: egressBudgetMbps,
+          mbps: budget.mbps,
+          source: budget.source,
           viewers,
           maxBitrate: limits.maxBitrate,
           maxFramerate: limits.maxFramerate,
         };
+        serverLimits.share =
+          fromServer && limits.maxBitrate < bitrate
+            ? limits.maxBitrate
+            : undefined;
         diag("budget", {
           ...screenShareBudget,
           uncappedBitrate: bitrate,
@@ -1741,6 +1766,42 @@ export function createCallViewModel$(
         });
         track.setEncodingLimits(limits).catch((e) => {
           logger.error("Failed to change the screen share's encoding", e);
+        });
+      });
+  // The server's budget caps the camera's full layer the same way, and tells
+  // the share dialog what a share would get with the viewers there are
+  const cameraBitrate = options.cameraBitrate;
+  if (fromServer) {
+    viewers$.pipe(scope.bind()).subscribe((viewers) => {
+      setServerShareBudget({ mbps: budget.mbps, viewers });
+    });
+    scope.onEnd(() => setServerShareBudget(null));
+  }
+  if (fromServer && cameraBitrate !== undefined && cameraBitrate > 0)
+    combineLatest([camera$, viewers$])
+      .pipe(scope.bind())
+      .subscribe(([track, viewers]) => {
+        if (track === undefined) {
+          serverLimits.camera = undefined;
+          return;
+        }
+        const size = track.dimensions();
+        const maxBitrate = serverBudgetBitrate({
+          chosen: cameraBitrate,
+          pixels: size ? size.width * size.height : PIXELS_1080P,
+          viewers,
+          budgetMbps: budget.mbps,
+        });
+        serverLimits.camera =
+          maxBitrate < cameraBitrate ? maxBitrate : undefined;
+        diag("camera_budget", {
+          mbps: budget.mbps,
+          viewers,
+          maxBitrate,
+          chosenBitrate: cameraBitrate,
+        });
+        track.setEncodingLimits({ maxBitrate }).catch((e) => {
+          logger.error("Failed to change the camera's encoding", e);
         });
       });
   // Unless it is the picker's own, a share's audio is a mix made here: one

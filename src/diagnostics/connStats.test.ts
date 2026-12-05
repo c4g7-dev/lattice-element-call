@@ -286,6 +286,16 @@ describe("summarizeConnection", () => {
   it("is empty for a call that has nothing to read", () => {
     expect(summarizeConnection({ tracks: [] })).toEqual({});
   });
+
+  it("carries what the server's budget lowers our tracks to, where it does", () => {
+    expect(
+      summarizeConnection({
+        tracks: [],
+        serverLimits: { share: 5_000_000, camera: undefined },
+      }),
+    ).toEqual({ serverLimit: { share: 5_000_000 } });
+    expect(summarizeConnection({ tracks: [], serverLimits: {} })).toEqual({});
+  });
 });
 
 describe("createConnReporter", () => {
@@ -375,6 +385,22 @@ describe("createConnReporter", () => {
     });
     // The same again a second later: told all the same, the host draws a graph of it
     expect(report(summary, { ...detailed, now: 1000 })).toEqual(first);
+  });
+
+  it("tells what the server's budget lowers our tracks to with the details", () => {
+    const report = createConnReporter(vi.fn());
+    const summary = {
+      rttMs: 40,
+      serverLimit: { share: 5_000_000, camera: 1_500_000 },
+    };
+    expect(
+      report(summary, { ...context, detailed: true, now: 0 })?.detail
+        ?.server_limit,
+    ).toEqual({ share: 5_000_000, camera: 1_500_000 });
+    // Not without them
+    expect(
+      createConnReporter(vi.fn())(summary, { ...context, now: 0 })?.detail,
+    ).toBeUndefined();
   });
 
   it("tells nothing while nothing is measured", () => {

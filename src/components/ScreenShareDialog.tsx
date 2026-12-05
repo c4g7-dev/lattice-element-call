@@ -26,8 +26,11 @@ import {
 } from "../settings/settings";
 import {
   DEFAULT_SCREEN_SHARE_CODEC,
+  expectedServerShareLimit,
   MAX_CUSTOM_BITRATE_MBPS,
 } from "../state/screenShareOptions";
+import { serverShareBudget$ } from "../state/egressBudget";
+import { useBehavior } from "../useBehavior";
 import { Config } from "../config/Config";
 import {
   ShareAudioSources,
@@ -74,13 +77,32 @@ const Field: FC<{
 
 const PRESETS: ScreenSharePreset[] = ["sharp", "motion", "low"];
 
+/**
+ * The screen in device pixels: what sharing all of it captures, as near as
+ * the dialog can tell before a source is picked.
+ */
+function screenSize(): { width: number; height: number } {
+  const ratio = window.devicePixelRatio || 1;
+  return {
+    width: Math.round(window.screen.width * ratio),
+    height: Math.round(window.screen.height * ratio),
+  };
+}
+
+/** Mbit/s to one decimal, as the dialog shows a bitrate. */
+const mbps = (bitsPerSecond: number): number =>
+  Math.round(bitsPerSecond / 100_000) / 10;
+
 /** What the share will be, in one line: for the dialog's foot. */
 const Summary: FC = () => {
   const { t } = useTranslation();
   const [preset] = useSetting(screenSharePreset);
   const [resolution] = useSetting(screenShareResolutionMode);
   const [customFramerate] = useSetting(screenShareCustomFramerate);
+  const [customBitrate] = useSetting(screenShareCustomBitrate);
+  const [codec] = useSetting(screenShareCodecChoice);
   const [choice] = useSetting(screenShareAudioSource);
+  const serverBudget = useBehavior(serverShareBudget$);
   const [storedMix] = useSetting(screenShareAudioMix);
   const sinks = useShareSinks();
   const { shareInputs, audioInputs } = useShareDevices();
@@ -121,9 +143,36 @@ const Summary: FC = () => {
         ? t("screen_share_options.summary_audio_system")
         : t("screen_share_options.summary_audio_none"),
   ];
+  // InterCom: what the server's budget (its well-known) would hold the share
+  // to with the viewers there are now
+  const serverLimit =
+    serverBudget === null
+      ? undefined
+      : expectedServerShareLimit(
+          {
+            preset,
+            resolution,
+            codec,
+            audio: choice,
+            customBitrate,
+            customFramerate,
+          },
+          serverBudget,
+          screenSize(),
+        );
   return (
     <p className={styles.summary} data-testid="screenshare_summary">
       {parts.join(" · ")}
+      {serverLimit !== undefined && (
+        <span
+          className={styles.serverLimit}
+          data-testid="screenshare_server_limit"
+        >
+          {t("screen_share_options.server_limit", {
+            mbps: mbps(serverLimit),
+          })}
+        </span>
+      )}
     </p>
   );
 };
@@ -146,7 +195,13 @@ export const ScreenShareDialog: FC<Props> = ({ open, onDismiss, onShare }) => {
   const [customFramerate, setCustomFramerate] = useSetting(
     screenShareCustomFramerate,
   );
-  const budget = Config.get().media_quality?.server_egress_budget_mbps ?? 0;
+  // The configuration's budget leaves a custom bitrate alone, and says so;
+  // the server's lowers it, which the summary says
+  const serverBudget = useBehavior(serverShareBudget$);
+  const budget =
+    serverBudget === null
+      ? (Config.get().media_quality?.server_egress_budget_mbps ?? 0)
+      : 0;
 
   const presets: Record<ScreenSharePreset, { label: string; hint: string }> = {
     sharp: {

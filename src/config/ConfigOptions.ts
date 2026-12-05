@@ -172,7 +172,9 @@ export interface ConfigOptions {
      * InterCom: how much the media server may send for screen shares, in
      * Mbit/s. The SFU sends one copy of a share to every viewer, so a share's
      * bitrate is capped at 80% of this divided by the number of viewers,
-     * followed live as members join and leave. 0 means no budget.
+     * followed live as members join and leave. 0 means no budget. A budget
+     * the host hands over from the homeserver's well-known
+     * (`intercomEgressBudgetMbps`, see `EgressBudget`) takes its place.
      * @default 0
      */
     server_egress_budget_mbps?: number;

@@ -12,6 +12,7 @@ import {
 } from "@element-hq/matrixrtc-sdk";
 
 import {
+  expectedServerShareLimit,
   type ScreenShareChoices,
   screenShareCaptureSettings,
   screenShareLimitsForBudget,
@@ -157,5 +158,116 @@ describe("screenShareLimitsForBudget", () => {
         budgetMbps: 40,
       }),
     ).toEqual({ maxBitrate: 60_000_000, maxFramerate: 30, overBudget: true });
+  });
+
+  describe("with the server's budget", () => {
+    test("gives the share the whole budget divided by the viewers", () => {
+      // 80 Mbit/s for 4 viewers: 20 each, more than the share asks for
+      expect(
+        screenShareLimitsForBudget({
+          ...share,
+          viewers: 4,
+          budgetMbps: 80,
+          fromServer: true,
+        }),
+      ).toEqual({
+        maxBitrate: 15_000_000,
+        maxFramerate: 30,
+        overBudget: false,
+      });
+      // 40 Mbit/s for 4 viewers: 10 each, without the 80% the configuration's takes
+      expect(
+        screenShareLimitsForBudget({
+          ...share,
+          viewers: 4,
+          budgetMbps: 40,
+          fromServer: true,
+        }),
+      ).toEqual({
+        maxBitrate: 10_000_000,
+        maxFramerate: 30,
+        overBudget: false,
+      });
+    });
+
+    test("lowers a custom bitrate too, never raises it", () => {
+      const custom = { ...share, bitrate: 60_000_000, custom: true };
+      expect(
+        screenShareLimitsForBudget({
+          ...custom,
+          viewers: 4,
+          budgetMbps: 40,
+          fromServer: true,
+        }),
+      ).toEqual({
+        maxBitrate: 10_000_000,
+        maxFramerate: 30,
+        overBudget: false,
+      });
+      expect(
+        screenShareLimitsForBudget({
+          ...custom,
+          bitrate: 2_000_000,
+          viewers: 1,
+          budgetMbps: 40,
+          fromServer: true,
+        }).maxBitrate,
+      ).toBe(2_000_000);
+    });
+
+    test("keeps the frame rate and stops at the floor", () => {
+      // 1440p: the floor is 1.5 Mbit/s for 1080p in proportion, 2.67 Mbit/s
+      expect(
+        screenShareLimitsForBudget({
+          ...share,
+          viewers: 500,
+          budgetMbps: 40,
+          fromServer: true,
+        }),
+      ).toEqual({ maxBitrate: 2_666_667, maxFramerate: 30, overBudget: false });
+    });
+  });
+});
+
+describe("expectedServerShareLimit", () => {
+  const screen = { width: 2560, height: 1440 };
+
+  test("says what a custom bitrate is lowered to", () => {
+    expect(
+      expectedServerShareLimit(
+        { ...defaults, customBitrate: 20 },
+        { mbps: 20, viewers: 4 },
+        screen,
+      ),
+    ).toBe(5_000_000);
+  });
+
+  test("follows the automatic bitrate for the size that is sent", () => {
+    // Sharp at 1440p asks for 4 + 3 x 3.69 = 15.06 Mbit/s; 30 for 3 viewers is 10
+    expect(
+      expectedServerShareLimit(defaults, { mbps: 30, viewers: 3 }, screen),
+    ).toBe(10_000_000);
+    // 1080p asked for: the screen is sent at 1080p, 10.2 Mbit/s; the floor is 1.5
+    expect(
+      expectedServerShareLimit(
+        { ...defaults, resolution: "1080p" },
+        { mbps: 1, viewers: 10 },
+        screen,
+      ),
+    ).toBe(1_500_000);
+  });
+
+  test("says nothing where the budget leaves the share alone", () => {
+    expect(
+      expectedServerShareLimit(defaults, { mbps: 300, viewers: 2 }, screen),
+    ).toBeUndefined();
+    // A bitrate chosen below the floor is left as it is
+    expect(
+      expectedServerShareLimit(
+        { ...defaults, preset: "low", customBitrate: 0.5 },
+        { mbps: 1, viewers: 10 },
+        screen,
+      ),
+    ).toBeUndefined();
   });
 });

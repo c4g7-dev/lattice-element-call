@@ -222,6 +222,12 @@ the call's dialogs its whole window that is the window, elsewhere the call. */
   color: var(--cpd-color-text-secondary);
 }
 
+.serverLimit {
+  display: block;
+  margin-block-start: var(--cpd-space-1x);
+  font: var(--cpd-font-body-xs-regular);
+}
+
 .actions {
   display: flex;
   justify-content: flex-end;

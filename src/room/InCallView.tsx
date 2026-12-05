@@ -42,6 +42,7 @@ import {
 import { useAloneTimer } from "./useAloneTimer";
 import { AloneBanner } from "./AloneBanner";
 import { deviceAvailability$ } from "../state/deviceAvailability";
+import { egressBudget } from "../state/egressBudget";
 import { diag } from "../diagnostics/diag";
 import { useHostConnStats } from "../diagnostics/useHostConnStats";
 import { useShareControls } from "../components/useShareControls";
@@ -243,8 +244,15 @@ export const ActiveCall: FC<ActiveCallProps> = (props) => {
       {
         ...callViewModelOptionsFromParams(urlParams),
         capture,
-        screenShareEgressBudgetMbps:
-          Config.get().media_quality?.server_egress_budget_mbps ?? 0,
+        // InterCom: the server's budget where the host handed one over (from
+        // the homeserver's well-known), otherwise the configuration's
+        egressBudget: egressBudget(
+          urlParams.intercomEgressBudgetMbps,
+          Config.get().media_quality?.server_egress_budget_mbps,
+        ),
+        cameraBitrate:
+          capture.camera?.maxBitrate ??
+          Config.get().media_quality.video.max_bitrate,
         backgroundEffectsState$,
         audioCapture$: scope.behavior(audioCapture$()),
         hostBridge,

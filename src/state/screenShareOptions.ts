@@ -11,6 +11,8 @@ import {
   type VideoCaptureSettings,
   type VideoCodec,
   type VideoEncodingLimits,
+  screenShareBitrate,
+  screenShareScale,
 } from "@element-hq/matrixrtc-sdk";
 
 import {
@@ -23,6 +25,7 @@ import {
   screenSharePreset,
   screenShareResolutionMode,
 } from "../settings/settings";
+import { type ServerShareBudget, serverBudgetBitrate } from "./egressBudget";
 
 /**
  * The codec a screen share is sent with unless the user picks another: VP8,
@@ -227,17 +230,32 @@ export interface EgressBudgetInputs {
   pixels: number;
   /** The members the SFU sends a copy to. */
   viewers: number;
-  /** `media_quality.server_egress_budget_mbps`; 0 for none. */
+  /** The budget in Mbit/s (see `EgressBudget`); 0 for none. */
   budgetMbps: number;
-  /** Whether the user set the bitrate themselves, which the budget does not touch. */
+  /**
+   * Whether the budget is the server's own (`io.lattice.media` in its
+   * well-known) rather than the configuration's.
+   */
+  fromServer?: boolean;
+  /**
+   * Whether the user set the bitrate themselves, which the configuration's
+   * budget does not touch. The server's lowers it like any other.
+   */
   custom: boolean;
 }
 
 /**
  * The limits a screen share is encoded within so that the SFU, which sends
- * one copy to every viewer, stays inside its uplink: 80% of the budget shared
- * between the viewers. The bitrate does not go below a floor at which the
- * picture is still clean; from there on the frame rate gives way instead.
+ * one copy to every viewer, stays inside its uplink.
+ *
+ * With the server's budget, the share gets that budget divided by the
+ * viewers, down to a floor that keeps it usable and never above what was
+ * chosen (see {@link serverBudgetBitrate}); the frame rate stays.
+ *
+ * With the configuration's: 80% of the budget shared between the viewers,
+ * for the automatic bitrate only. The bitrate does not go below a floor at
+ * which the picture is still clean; from there on the frame rate gives way
+ * instead.
  */
 export function screenShareLimitsForBudget({
   bitrate,
@@ -245,6 +263,7 @@ export function screenShareLimitsForBudget({
   pixels,
   viewers,
   budgetMbps,
+  fromServer = false,
   custom,
 }: EgressBudgetInputs): Required<VideoEncodingLimits> & {
   /** Whether a custom bitrate takes the SFU over its budget. */
@@ -252,6 +271,17 @@ export function screenShareLimitsForBudget({
 } {
   if (budgetMbps <= 0)
     return { maxBitrate: bitrate, maxFramerate: framerate, overBudget: false };
+  if (fromServer)
+    return {
+      maxBitrate: serverBudgetBitrate({
+        chosen: bitrate,
+        pixels,
+        viewers,
+        budgetMbps,
+      }),
+      maxFramerate: framerate,
+      overBudget: false,
+    };
   const perViewer = (budgetMbps * 1_000_000 * 0.8) / Math.max(1, viewers);
   if (custom || bitrate <= perViewer)
     return {
@@ -274,4 +304,35 @@ export function screenShareLimitsForBudget({
     ),
     overBudget: false,
   };
+}
+
+/**
+ * What the share dialog says of the server's budget before a share starts:
+ * the bitrate a share of these choices would be limited to with the viewers
+ * there are now, for a source of `source`'s size (the whole screen, as far as
+ * the dialog can know); undefined where the budget would leave it alone.
+ */
+export function expectedServerShareLimit(
+  choices: ScreenShareChoices,
+  budget: ServerShareBudget,
+  source: { width: number; height: number },
+): number | undefined {
+  const settings = screenShareCaptureSettings(choices);
+  // The source within the size asked for, which 0 by 0 leaves as it is
+  const asked = settings.resolution;
+  const fit =
+    asked && asked.width > 0 && asked.height > 0
+      ? Math.max(1, source.width / asked.width, source.height / asked.height)
+      : 1;
+  const size = { width: source.width / fit, height: source.height / fit };
+  const chosen = screenShareBitrate(settings, size);
+  if (chosen === undefined) return undefined;
+  const scale = screenShareScale(settings, size);
+  const limit = serverBudgetBitrate({
+    chosen,
+    pixels: (size.width * size.height) / (scale * scale),
+    viewers: budget.viewers,
+    budgetMbps: budget.mbps,
+  });
+  return limit < chosen ? limit : undefined;
 }
