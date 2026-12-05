@@ -623,6 +623,62 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
     });
   });
 
+  test("clicking the PiP of the expanded spotlight brings the strip back, the PiP's camera large", () => {
+    withTestScheduler(({ behavior, schedule, expectObservable }) => {
+      const aliceShare = `${aliceId}:0:screen-share`;
+      // Expand the spotlight, click the share in it (it stays expanded), click
+      // the PiP, then press Escape
+      const inputMarbles = "         -espu";
+      const expectedLayoutMarbles = "ab-cd";
+      const expectedExpandedMarbles = "ny-n";
+      withCallViewModel(
+        {
+          remoteParticipants$: constant([aliceParticipant, bobParticipant]),
+          rtcMembers$: constant([localRtcMember, aliceRtcMember, bobRtcMember]),
+          sharingScreen: new Map([[aliceParticipant, behavior("y", yesNo)]]),
+        },
+        (vm) => {
+          schedule(inputMarbles, {
+            e: () => vm.toggleSpotlightExpanded$.value!(),
+            s: () => vm.toggleFocusedMedia(`screen share:${aliceShare}`),
+            p: () => vm.toggleFocusedMedia(`user:${aliceId}:0`),
+            u: () => vm.clearFocusedMedia(),
+          });
+          expectObservable(summarizeLayout$(vm.layout$)).toBe(
+            expectedLayoutMarbles,
+            {
+              a: {
+                type: "spotlight-landscape",
+                spotlight: [aliceShare],
+                grid: [`${localId}:0`, `${aliceId}:0`, `${bobId}:0`],
+              },
+              b: {
+                type: "spotlight-expanded",
+                spotlight: [aliceShare],
+                pip: `${aliceId}:0`,
+              },
+              c: {
+                type: "spotlight-landscape",
+                spotlight: [`${aliceId}:0`],
+                shares: [aliceShare],
+                grid: [`${localId}:0`, `${bobId}:0`],
+              },
+              d: {
+                type: "spotlight-landscape",
+                spotlight: [aliceShare],
+                grid: [`${localId}:0`, `${bobId}:0`, `${aliceId}:0`],
+              },
+            },
+          );
+          expectObservable(vm.spotlightExpanded$).toBe(
+            expectedExpandedMarbles,
+            yesNo,
+          );
+        },
+      );
+    });
+  });
+
   test("local screen sharing stays in grid layout", () => {
     withTestScheduler(({ behavior, expectObservable }) => {
       // Local participant shares their screen, then stops sharing

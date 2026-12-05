@@ -128,6 +128,7 @@ import {
   chooseSpotlightSpeaker,
   computeLayoutMedia,
   findFocusedMedia,
+  focusKey,
   computeSpotlight,
   type OneOnOneMedia,
 } from "../layoutMedia.ts";
@@ -1195,6 +1196,22 @@ export function createCallViewModel$(
     ),
   );
 
+  const toggleFocusedMedia = (key: string): void => {
+    if (focusedMedia$.value === key) {
+      setFocusedMedia(null);
+      return;
+    }
+    // The expanded spotlight has no strip to reach the others from, so a
+    // click outside it (its PiP) brings the strip back
+    const layout = layoutMedia$.value;
+    const inExpandedSpotlight =
+      layout.type === "spotlight-expanded" &&
+      layout.spotlight.some((m) => focusKey(m) === key);
+    if (spotlightExpanded$.value && !inExpandedSpotlight)
+      spotlightExpandedToggle$.next();
+    setFocusedMedia(key);
+  };
+
   const showSpotlightIndicators$ = scope.behavior<boolean>(
     layoutMedia$.pipe(map((l) => l.type !== "grid" && l.type !== "equal-grid")),
   );
@@ -1930,8 +1947,7 @@ export function createCallViewModel$(
     spotlightExpanded$: spotlightExpanded$,
     toggleSpotlightExpanded$: toggleSpotlightExpanded$,
     focusedMedia$: focusedMedia$,
-    toggleFocusedMedia: (key: string): void =>
-      setFocusedMedia(focusedMedia$.value === key ? null : key),
+    toggleFocusedMedia,
     clearFocusedMedia: (): void => setFocusedMedia(null),
     layoutSwitchVm$: scope.behavior(
       showLayoutSwitch$.pipe(map((show) => (show ? layoutSwitchVm : null))),

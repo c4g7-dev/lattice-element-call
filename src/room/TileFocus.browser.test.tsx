@@ -172,6 +172,64 @@ describe.each(windows)(
   },
 );
 
+describe("Focusing a tile in the expanded spotlight", () => {
+  beforeEach(async () => {
+    await page.viewport(1200, 800);
+    document.body.setAttribute("data-element-call-root", "");
+    document.body.classList.add("cpd-theme-dark");
+  });
+
+  afterEach(() => {
+    document.body.removeAttribute("data-element-call-root");
+  });
+
+  it("brings the strip back with the camera in the PiP large and the share in the strip", async () => {
+    const { vm } = renderCall(["Alice"]);
+    await expect.poll(large, { timeout: 5000 }).toBe("Alice's screen");
+    await settled();
+
+    await userEvent.click(page.getByRole("button", { name: "Expand" }));
+    await expect.poll(() => vm.layout$.value.type).toBe("spotlight-expanded");
+    await settled();
+    const [pip] = small();
+    expect(small()).toHaveLength(1);
+
+    await click(pip, "small");
+    await expect.poll(large, { timeout: 5000 }).toBe(pip);
+    await settled();
+    expect(vm.layout$.value.type).toBe("spotlight-landscape");
+    expect(large()).toBe(pip);
+    expect(small()).toContain("Alice's screen");
+
+    await click("Carol", "small");
+    await expect.poll(large, { timeout: 5000 }).toBe("Carol");
+
+    await click("Carol", "large");
+    await expect.poll(() => vm.focusedMedia$.value).toBe(null);
+    await expect.poll(large, { timeout: 5000 }).toBe("Alice's screen");
+  });
+
+  it("brings the strip back with our own camera large when its PiP is clicked", async () => {
+    const { vm } = renderCall([]);
+    await settled();
+    // Without a share the spotlight shows someone and our camera is the PiP
+    vm.layoutSwitchVm$.value!.setLayout("spotlight");
+    await expect.poll(() => vm.layout$.value.type).toBe("spotlight-landscape");
+    await userEvent.click(page.getByRole("button", { name: "Expand" }));
+    await expect.poll(() => vm.layout$.value.type).toBe("spotlight-expanded");
+    await settled();
+    expect(small()).toEqual(["Me"]);
+
+    await click("Me", "small");
+    await expect.poll(large, { timeout: 5000 }).toBe("Me");
+    await settled();
+    expect(vm.layout$.value.type).toBe("spotlight-landscape");
+
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => vm.focusedMedia$.value).toBe(null);
+  });
+});
+
 const people = ["Alice", "Bob", "Carol"].map((name) => {
   const membership = mockRtcMembership(
     `@${name.toLowerCase()}:example.org`,
