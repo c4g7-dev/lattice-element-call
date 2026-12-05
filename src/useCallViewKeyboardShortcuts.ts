@@ -44,7 +44,7 @@ const textInputTypes = new Set([
   "tel",
 ]);
 
-const isTextEntry = (element: Element): boolean => {
+export const isTextEntry = (element: Element): boolean => {
   if (element instanceof HTMLTextAreaElement) return true;
   if (element instanceof HTMLInputElement)
     return textInputTypes.has(element.type);

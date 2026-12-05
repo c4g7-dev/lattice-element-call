@@ -15,6 +15,7 @@ import { MatrixRTCMode } from "../config/ConfigOptions";
 import { type UnstableLivekitTransport } from "matrix-js-sdk/lib/matrixrtc";
 import { type EffectId } from "../tracks/backgroundEffectCatalog";
 import { defaultShareAudio, sharePlatform } from "../state/quickShare";
+import { DEFAULT_RELEASE_DELAY_MS } from "../voice/pushToTalk";
 
 export class Setting<T> {
   public constructor(
@@ -41,6 +42,25 @@ export class Setting<T> {
     this.value$ = this._value$;
     this._lastUpdateReason$ = new BehaviorSubject<string | null>(null);
     this.lastUpdateReason$ = this._lastUpdateReason$;
+
+    // A change made in another document of the same origin: the app around
+    // an embedded call (Lattice keeps the voice settings in both), or the
+    // app in another tab. It applies here at once.
+    if (typeof window !== "undefined")
+      window.addEventListener("storage", (event) => {
+        if (event.key !== this.key || event.storageArea !== localStorage)
+          return;
+        let value = defaultValue;
+        if (event.newValue !== null) {
+          try {
+            value = JSON.parse(event.newValue);
+          } catch {
+            return;
+          }
+        }
+        this._value$.next(value);
+        this._lastUpdateReason$.next("storage");
+      });
   }
 
   private readonly key: string;
@@ -309,6 +329,58 @@ export const echoCancellationSetting = new Setting<boolean>(
 
 export const noiseSuppressionSetting = new Setting<boolean>(
   "noise-suppression",
+  true,
+);
+
+/**
+ * How much noise is taken out of the microphone: `standard` is the browser's
+ * own noise suppression, `strong` RNNoise in place of it (see `src/voice/`).
+ * Starts from the old on/off setting of the developer settings.
+ */
+export type NoiseSuppressionLevel = "off" | "standard" | "strong";
+export const noiseSuppressionLevel = new Setting<NoiseSuppressionLevel>(
+  "intercom-noise-suppression",
+  noiseSuppressionSetting.getValue() ? "standard" : "off",
+);
+
+/** Voice activity (the microphone opens by itself when you speak) or push to talk. */
+export type InputMode = "voice-activity" | "push-to-talk";
+export const inputMode = new Setting<InputMode>(
+  "intercom-input-mode",
+  "voice-activity",
+);
+
+/** Whether the level the microphone opens at follows the room's noise. */
+export const inputSensitivityAuto = new Setting<boolean>(
+  "intercom-input-sensitivity-auto",
+  true,
+);
+
+/** The level the microphone opens at, in dBFS, where it is set by hand. */
+export const inputSensitivityDb = new Setting<number>(
+  "intercom-input-sensitivity-db",
+  -50,
+);
+
+/**
+ * The key push to talk is held with, as `KeyboardEvent.code` or `MouseN` (see
+ * `src/voice/keybind.ts`). None at first, as in Discord: any key would be
+ * one that something else wants, or that is typed.
+ */
+export const pushToTalkKey = new Setting<string | null>(
+  "intercom-ptt-key",
+  null,
+);
+
+/** How long the microphone stays open after the key is let go, in ms. */
+export const pushToTalkReleaseDelay = new Setting<number>(
+  "intercom-ptt-release-delay",
+  DEFAULT_RELEASE_DELAY_MS,
+);
+
+/** Whether a short sound says that push to talk opened or closed the microphone. */
+export const pushToTalkSounds = new Setting<boolean>(
+  "intercom-ptt-sounds",
   true,
 );
 

@@ -19,7 +19,13 @@ export default {
       "vite-component-dev.config.ts",
     ],
   },
-  entry: ["src/main.tsx", "eslint/index.js", "i18next.config.ts"],
+  entry: [
+    "src/main.tsx",
+    "eslint/index.js",
+    "i18next.config.ts",
+    // Run by hand, to take RNNoise out of its package (src/voice/rnnoise/README.md)
+    "scripts/extract-rnnoise-wasm.mjs",
+  ],
   ignoreBinaries: [
     // This is deprecated, so Knip doesn't actually recognize it as a globally
     // installed binary. TODO We should switch to Compose v2:

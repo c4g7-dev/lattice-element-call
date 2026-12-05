@@ -109,3 +109,33 @@ describe("seedSettingsFromConfig", () => {
     expect(screenShareFramerate.getValue()).toBe(defaultFramerate);
   });
 });
+
+describe("a setting changed in another document", () => {
+  it("applies at once, and its removal brings the default back", () => {
+    const setting = new Setting<string>("test-sync", "first");
+    const values: string[] = [];
+    const subscription = setting.value$.subscribe((v) => values.push(v));
+    const store = (
+      newValue: string | null,
+      key = "matrix-setting-test-sync",
+    ): void => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key,
+          newValue,
+          storageArea: localStorage,
+        }),
+      );
+    };
+    store(JSON.stringify("second"));
+    expect(setting.getValue()).toBe("second");
+    expect(setting.lastUpdateReason$.value).toBe("storage");
+    // Another setting, and a value that cannot be read, change nothing
+    store(JSON.stringify("other"), "matrix-setting-something-else");
+    store("{not json");
+    expect(setting.getValue()).toBe("second");
+    store(null);
+    expect(values).toEqual(["first", "second", "first"]);
+    subscription.unsubscribe();
+  });
+});
