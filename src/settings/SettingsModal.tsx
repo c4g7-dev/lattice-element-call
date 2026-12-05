@@ -27,6 +27,8 @@ import {
 import { PreferencesSettingsTab } from "./PreferencesSettingsTab";
 import { Slider } from "../Slider";
 import { DeviceSelection } from "./DeviceSelection";
+import { VoiceSettings } from "./VoiceSettings";
+import { getVoiceEngine } from "../voice/voiceEngine";
 import { useBackgroundEffects } from "../tracks/BackgroundEffectsContext";
 import {
   parseEffect,
@@ -134,6 +136,10 @@ export const SettingsModal: FC<Props> = ({
   // If we are on iOS we will show a button to open the native audio device picker.
   const iosDeviceMenu = useBehavior(iosDeviceMenu$);
 
+  const microphoneId = useBehavior(devices.audioInput.selected$)?.id;
+  // The desktop app can be told push to talk from its command line
+  const isDesktopApp = /\bElectron\//.test(navigator.userAgent);
+
   const audioTab: Tab<SettingsTab> = {
     key: "audio",
     name: t("common.audio"),
@@ -149,6 +155,12 @@ export const SettingsModal: FC<Props> = ({
               }
             />
           )}
+          {/* Lattice: voice activity or push to talk, noise suppression */}
+          <VoiceSettings
+            engine={getVoiceEngine()}
+            deviceId={microphoneId}
+            globalPushToTalkHint={isDesktopApp}
+          />
           {iosDeviceMenu && controlledAudioDevices && (
             <Button
               onClick={(e): void => {

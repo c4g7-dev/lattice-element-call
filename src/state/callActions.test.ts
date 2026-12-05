@@ -129,6 +129,8 @@ describe("isCallAction", () => {
       "connection-details-off",
       "stay-in-call",
       "alone-timeout",
+      "ptt-down",
+      "ptt-up",
     ])
       expect(isCallAction(action)).toBe(true);
     for (const other of [
@@ -497,5 +499,30 @@ describe("the diagnostics actions", () => {
     expect(detailedReadings$.value).toBe(true);
     actions.reset();
     expect(detailedReadings$.value).toBe(false);
+  });
+});
+
+describe("push to talk from the host", () => {
+  it("presses and lets go of the key with what came along, and changes nothing else", () => {
+    const audio = device(true);
+    const video = device(false);
+    const playSound = vi.fn<(on: boolean) => void>();
+    const pushToTalk =
+      vi.fn<(down: boolean, detail?: Record<string, unknown>) => void>();
+    const actions = createCallActions({ audio, video, playSound, pushToTalk });
+    const before = actions.state();
+    const detail = { action: "ptt-down", source: "command-line", at: 5 };
+    expect(actions.perform("ptt-down", "host", detail)).toEqual(before);
+    expect(actions.perform("ptt-up", "host")).toEqual(before);
+    expect(pushToTalk.mock.calls).toEqual([
+      [true, detail],
+      [false, undefined],
+    ]);
+    expect(playSound).not.toHaveBeenCalled();
+    // Not worth a diagnostics record each
+    expect(
+      diagBuffer().filter((record) => record.type === "call_action"),
+    ).toEqual([]);
+    actions.reset();
   });
 });

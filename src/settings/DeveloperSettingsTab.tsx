@@ -56,7 +56,6 @@ import {
   cameraBitrate as cameraBitrateSetting,
   cameraCodec as cameraCodecSetting,
   echoCancellationSetting,
-  noiseSuppressionSetting,
   autoGainControlSetting,
   type VideoCodec,
   enableExtendedLivekitLogs as enableExtendedLivekitLogsSetting,
@@ -318,9 +317,6 @@ export const DeveloperSettingsTab: FC<Props> = ({
     const [echoCancellation, setEchoCancellation] = useSetting(
       echoCancellationSetting,
     );
-    const [noiseSuppression, setNoiseSuppression] = useSetting(
-      noiseSuppressionSetting,
-    );
     const [autoGainControl, setAutoGainControl] = useSetting(
       autoGainControlSetting,
     );
@@ -341,15 +337,6 @@ export const DeveloperSettingsTab: FC<Props> = ({
             type="checkbox"
             checked={echoCancellation}
             onChange={(e): void => setEchoCancellation(e.target.checked)}
-          />
-        </FieldRow>
-        <FieldRow>
-          <InputField
-            id="noiseSuppression"
-            label={t("settings.noise_suppression_label", "Noise suppression")}
-            type="checkbox"
-            checked={noiseSuppression}
-            onChange={(e): void => setNoiseSuppression(e.target.checked)}
           />
         </FieldRow>
         <FieldRow>

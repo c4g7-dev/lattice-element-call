@@ -17,7 +17,7 @@ import {
   type JSX,
   type ReactNode,
 } from "react";
-import { map } from "rxjs";
+import { combineLatest, map, type Observable } from "rxjs";
 import useMeasure from "react-use-measure";
 import { type MatrixRTCSession } from "matrix-js-sdk/lib/matrixrtc";
 import classNames from "classnames";
@@ -100,6 +100,7 @@ import { ReactionsOverlay } from "./ReactionsOverlay";
 import { DiagnosticsOverlay } from "../diagnostics/DiagnosticsOverlay";
 import { CallEventAudioRenderer } from "./CallEventAudioRenderer";
 import {
+  type AudioCaptureSettings,
   createRTCSlot,
   type RTCParticipationOptions,
   type RTCSlotOptions,
@@ -115,8 +116,10 @@ import {
   cameraResolution,
   customTransport,
   echoCancellationSetting,
+  inputMode as inputModeSetting,
   matrixRTCMode as matrixRTCModeSetting,
-  noiseSuppressionSetting,
+  noiseSuppressionLevel,
+  useSetting,
   parseResolution,
   screenShareBitrate,
   screenShareCodec,
@@ -138,6 +141,9 @@ import {
 } from "../AppBar.tsx";
 import { useBehavior } from "../useBehavior.ts";
 import { useValueBehavior } from "../useValueBehavior.ts";
+import { browserNoiseSuppression, getVoiceEngine } from "../voice/voiceEngine";
+import { usePushToTalkKeys } from "../voice/usePushToTalkKeys";
+import { setPushToTalkSoundOutput } from "../voice/pushToTalkSounds";
 import { Toast } from "../Toast.tsx";
 import overlayStyles from "../Overlay.module.css";
 import { useBackgroundEffectsState$ } from "../tracks/BackgroundEffectsContext";
@@ -240,6 +246,7 @@ export const ActiveCall: FC<ActiveCallProps> = (props) => {
         screenShareEgressBudgetMbps:
           Config.get().media_quality?.server_egress_budget_mbps ?? 0,
         backgroundEffectsState$,
+        audioCapture$: scope.behavior(audioCapture$()),
         hostBridge,
         // InterCom: where the host gave a time to stay alone for, the call
         // is not left the moment the others go: a countdown (see
@@ -391,6 +398,18 @@ export const InCallView: FC<InCallViewProps> = ({
   const toggleVideo = useBehavior(muteStates.video.toggle$);
   const setAudioEnabled = useBehavior(muteStates.audio.setEnabled$);
 
+  // Push to talk: the key in the call, and the microphone's switch and
+  // deafening, which it never overrides
+  const voiceEngine = getVoiceEngine();
+  const [voiceInputMode] = useSetting(inputModeSetting);
+  usePushToTalkKeys(voiceEngine);
+  const microphoneOn = useBehavior(muteStates.audio.enabled$);
+  useEffect(
+    () => voiceEngine.setMicrophoneAllowed(microphoneOn && !deafened),
+    [voiceEngine, microphoneOn, deafened],
+  );
+  useEffect(() => (): void => voiceEngine.pushToTalk.reset(), [voiceEngine]);
+
   // Mute, deafen and camera, from the keyboard and from the host (whose
   // shortcuts also work while its window does not have the focus)
   const sharingScreenNow = useBehavior(vm.sharingScreen$);
@@ -440,6 +459,13 @@ export const InCallView: FC<InCallViewProps> = ({
           vm.toggleScreenSharing && ((): void => shareControls.press("action")),
         openShareSettings: shareControls.openSettings,
         stayInCall: aloneTimer.stay,
+        pushToTalk: (down, detail) => {
+          const source =
+            detail?.source === "host-key" ? "host-key" : "command-line";
+          const at = typeof detail?.at === "number" ? detail.at : undefined;
+          if (down) voiceEngine.pushToTalk.press(source, at);
+          else voiceEngine.pushToTalk.release(source, at);
+        },
         // The URL says whether anything counts down in this call at all (not
         // in a voice channel); the host's setting changing only says how long
         setAloneTimeout: (timeout) => {
@@ -448,11 +474,28 @@ export const InCallView: FC<InCallViewProps> = ({
             aloneTimer.setTimeout(parsed);
         },
       }),
-    [muteStates, vm, shareControls, aloneTimer, intercomAloneTimeout],
+    [
+      muteStates,
+      vm,
+      shareControls,
+      aloneTimer,
+      intercomAloneTimeout,
+      voiceEngine,
+    ],
   );
   useEffect(() => callActions.reset, [callActions]);
   const hostBridgeForActions = useHostBridge();
   const mediaDevices = useMediaDevices();
+  // The sounds of push to talk go where the call's sounds go
+  const audioOutputId = useBehavior(mediaDevices.audioOutput.selected$)?.id;
+  const { controlledAudioDevices } = useUrlParams();
+  useEffect(
+    () =>
+      setPushToTalkSoundOutput(
+        controlledAudioDevices ? undefined : audioOutputId,
+      ),
+    [audioOutputId, controlledAudioDevices],
+  );
   useEffect(() => {
     const subscription = hostBridgeForActions.callAction$.subscribe(
       (request) => {
@@ -543,7 +586,9 @@ export const InCallView: FC<InCallViewProps> = ({
   useCallViewKeyboardShortcuts(
     toggleAudio,
     toggleVideo,
-    setAudioEnabled,
+    // Holding space to talk while muted is Element Call's; in push to talk
+    // the bound key is what is held
+    voiceInputMode === "push-to-talk" ? null : setAudioEnabled,
     (reaction) => void sendReaction(reaction),
     () => void toggleRaisedHand(),
     performCallAction,
@@ -1027,6 +1072,29 @@ export const InCallView: FC<InCallViewProps> = ({
 };
 
 /**
+ * How the microphone is to be captured, as the settings change. Where Strong
+ * noise suppression could not start, the browser's is used instead.
+ */
+function audioCapture$(): Observable<AudioCaptureSettings> {
+  return combineLatest([
+    echoCancellationSetting.value$,
+    noiseSuppressionLevel.value$,
+    autoGainControlSetting.value$,
+    getVoiceEngine().denoise$,
+  ]).pipe(
+    map(([echoCancellation, level, autoGainControl, denoise]) => ({
+      echoCancellation,
+      noiseSuppression: browserNoiseSuppression(
+        level,
+        getVoiceEngine().supported,
+        denoise.error,
+      ),
+      autoGainControl,
+    })),
+  );
+}
+
+/**
  * How the tracks are captured and encoded, from Element Call's settings and
  * configuration. Shared with the legacy SDK bundle so that a widget built from
  * it behaves like the app.
@@ -1057,9 +1125,16 @@ export function captureSettings(): CaptureSettings {
       // `screenShareRequest`), which are read when a share starts
       undefined;
   return {
+    audioProcessor: getVoiceEngine().processor,
     audio: {
       echoCancellation: echoCancellationSetting.getValue(),
-      noiseSuppression: noiseSuppressionSetting.getValue(),
+      // Strong takes the noise out itself, after the capture: the browser's
+      // suppression ahead of it would only take more of the voice with it
+      noiseSuppression: browserNoiseSuppression(
+        noiseSuppressionLevel.getValue(),
+        getVoiceEngine().supported,
+        undefined,
+      ),
       autoGainControl: autoGainControlSetting.getValue(),
     },
     camera: cameraSettings,

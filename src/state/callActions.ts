@@ -42,7 +42,15 @@ export type CallAction =
    * The host's setting of how long to stay alone in a private call changed;
    * the new one comes with the action as `timeout` (seconds, or "never")
    */
-  | "alone-timeout";
+  | "alone-timeout"
+  /**
+   * Push to talk pressed and let go, from outside the call: the key in the
+   * host's window, or `--ptt-down` / `--ptt-up` on the desktop app's command
+   * line. `source` (`host-key` or `command-line`) and `at` (when the press
+   * was made, in ms) come with the action.
+   */
+  | "ptt-down"
+  | "ptt-up";
 
 const callActions = new Set<string>([
   "toggle-mute",
@@ -57,6 +65,8 @@ const callActions = new Set<string>([
   "connection-details-off",
   "stay-in-call",
   "alone-timeout",
+  "ptt-down",
+  "ptt-up",
 ]);
 
 export function isCallAction(value: unknown): value is CallAction {
@@ -146,6 +156,8 @@ interface CallActionInputs {
   stayInCall?: () => void;
   /** Takes another timeout for being alone in the call, as the host sent it. */
   setAloneTimeout?: (timeout: unknown) => void;
+  /** Push to talk pressed (`true`) or let go, with what the host sent along. */
+  pushToTalk?: (down: boolean, detail?: Record<string, unknown>) => void;
 }
 
 let toneContext: AudioContext | undefined;
@@ -199,6 +211,7 @@ export function createCallActions({
   setConnectionDetails = setDetailedReadings,
   stayInCall,
   setAloneTimeout,
+  pushToTalk,
 }: CallActionInputs): {
   /** @param detail What the host sent along with the action, where it did */
   perform: (
@@ -277,6 +290,12 @@ export function createCallActions({
     source: string,
     detail?: Record<string, unknown>,
   ): CallActionState => {
+    // Many a second while somebody talks, and nothing to do with the state
+    // the host is told: not worth a record either
+    if (action === "ptt-down" || action === "ptt-up") {
+      pushToTalk?.(action === "ptt-down", detail);
+      return state();
+    }
     const before = state();
     switch (action) {
       case "toggle-camera":

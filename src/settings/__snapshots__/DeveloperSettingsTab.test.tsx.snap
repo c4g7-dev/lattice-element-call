@@ -415,7 +415,7 @@ exports[`DeveloperSettingsTab > renders and matches snapshot 1`] = `
       class="_field_1bd8c0 _checkboxField_1bd8c0"
     >
       <input
-        aria-describedby="_r_i_"
+        aria-describedby="_r_h_"
         id="cameraToggle"
         type="checkbox"
       />
@@ -445,7 +445,7 @@ exports[`DeveloperSettingsTab > renders and matches snapshot 1`] = `
       </label>
       <p
         class="_description_1bd8c0"
-        id="_r_i_"
+        id="_r_h_"
       >
         Configure resolution, framerate, bitrate, and codec for camera video. Changes apply on next call join.
       </p>
@@ -467,7 +467,7 @@ exports[`DeveloperSettingsTab > renders and matches snapshot 1`] = `
       class="_field_1bd8c0 _checkboxField_1bd8c0"
     >
       <input
-        aria-describedby="_r_j_"
+        aria-describedby="_r_i_"
         id="screenShareToggle"
         type="checkbox"
       />
@@ -497,7 +497,7 @@ exports[`DeveloperSettingsTab > renders and matches snapshot 1`] = `
       </label>
       <p
         class="_description_1bd8c0"
-        id="_r_j_"
+        id="_r_i_"
       >
         Configure resolution, framerate, bitrate, and codec for screen sharing
       </p>
@@ -522,7 +522,7 @@ exports[`DeveloperSettingsTab > renders and matches snapshot 1`] = `
       class="_field_1bd8c0 _checkboxField_1bd8c0"
     >
       <input
-        aria-describedby="_r_k_"
+        aria-describedby="_r_j_"
         checked=""
         id="echoCancellation"
         type="checkbox"
@@ -560,45 +560,7 @@ exports[`DeveloperSettingsTab > renders and matches snapshot 1`] = `
       class="_field_1bd8c0 _checkboxField_1bd8c0"
     >
       <input
-        aria-describedby="_r_l_"
-        checked=""
-        id="noiseSuppression"
-        type="checkbox"
-      />
-      <label
-        for="noiseSuppression"
-      >
-        <div
-          class="_checkbox_1bd8c0"
-        >
-          <svg
-            fill="none"
-            height="24"
-            stroke="#000"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="2"
-            viewBox="0 0 24 24"
-            width="24"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="m20 6-11 11-5-5"
-            />
-          </svg>
-        </div>
-        Noise suppression
-      </label>
-    </div>
-  </div>
-  <div
-    class="_fieldRow_1bd8c0"
-  >
-    <div
-      class="_field_1bd8c0 _checkboxField_1bd8c0"
-    >
-      <input
-        aria-describedby="_r_m_"
+        aria-describedby="_r_k_"
         id="autoGainControl"
         type="checkbox"
       />
