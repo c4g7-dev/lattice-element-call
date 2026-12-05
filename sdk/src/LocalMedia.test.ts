@@ -42,7 +42,7 @@ describe("createLocalMedia", () => {
     await media.capture([{ source: "camera" }]);
 
     expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
-      video: { width: 1280, height: 720, frameRate: 30 },
+      video: at1080p(),
     });
   });
 
@@ -101,7 +101,7 @@ describe("createLocalMedia", () => {
     expect(taken.get("microphone")?.track).toBe(trackBehind(microphone));
     expect(taken.get("camera")).toEqual({
       track: trackBehind(camera),
-      constraints: at720p(),
+      constraints: at1080p(),
       muted: false,
       processor: { processor, processedTrack: processor.output },
     });
@@ -149,7 +149,7 @@ describe("createLocalMedia", () => {
     await camera.setDevice("other");
 
     expect(getUserMedia).toHaveBeenLastCalledWith({
-      video: at720p({ deviceId: { exact: "other" } }),
+      video: at1080p({ deviceId: { exact: "other" } }),
     });
     expect(first.stop).toHaveBeenCalled();
     expect(processor.restart).toHaveBeenCalledOnce();
@@ -158,7 +158,7 @@ describe("createLocalMedia", () => {
     expect(input).toBe(vi.mocked(processor.init).mock.calls[0][1]);
     expect(tracksOn(element)).toEqual([processor.output]);
     expect(media.takeTracks().get("camera")?.constraints).toEqual(
-      at720p({ deviceId: { exact: "other" } }),
+      at1080p({ deviceId: { exact: "other" } }),
     );
   });
 
@@ -166,17 +166,17 @@ describe("createLocalMedia", () => {
     {
       gone: ["mic"],
       audio: { deviceId: { ideal: "mic" } },
-      video: at720p({ deviceId: { exact: "cam" } }),
+      video: at1080p({ deviceId: { exact: "cam" } }),
     },
     {
       gone: ["cam"],
       audio: { deviceId: { exact: "mic" } },
-      video: at720p({ deviceId: { ideal: "cam" } }),
+      video: at1080p({ deviceId: { ideal: "cam" } }),
     },
     {
       gone: ["mic", "cam"],
       audio: { deviceId: { ideal: "mic" } },
-      video: at720p({ deviceId: { ideal: "cam" } }),
+      video: at1080p({ deviceId: { ideal: "cam" } }),
     },
   ])(
     "lets only a device that is gone off the one asked for: $gone",
@@ -201,8 +201,8 @@ describe("createLocalMedia", () => {
     await media.capture([{ source: "camera", deviceId: "cam" }]);
 
     expect(vi.mocked(getUserMedia).mock.calls).toEqual([
-      [{ video: at720p({ deviceId: { exact: "cam" } }) }],
-      [{ video: at720p({ deviceId: { ideal: "cam" } }) }],
+      [{ video: at1080p({ deviceId: { exact: "cam" } }) }],
+      [{ video: at1080p({ deviceId: { ideal: "cam" } }) }],
     ]);
   });
 
@@ -216,7 +216,7 @@ describe("createLocalMedia", () => {
     await media.capture([{ source: "camera", deviceId: "cam" }]);
 
     expect(media.takeTracks().get("camera")?.constraints).toEqual(
-      at720p({ deviceId: { exact: "built-in" } }),
+      at1080p({ deviceId: { exact: "built-in" } }),
     );
   });
 
@@ -228,7 +228,7 @@ describe("createLocalMedia", () => {
     await media.capture([{ source: "camera", deviceId: "cam" }]);
 
     expect(getUserMedia).toHaveBeenLastCalledWith({
-      video: at720p({ deviceId: { ideal: "cam" } }),
+      video: at1080p({ deviceId: { ideal: "cam" } }),
     });
   });
 
@@ -284,7 +284,7 @@ describe("createLocalMedia", () => {
     await camera.switchFacingMode();
 
     expect(getUserMedia).toHaveBeenLastCalledWith({
-      video: at720p({ facingMode: "environment" }),
+      video: at1080p({ facingMode: "environment" }),
     });
   });
 
@@ -299,7 +299,7 @@ describe("createLocalMedia", () => {
     await camera.switchFacingMode();
 
     expect(getUserMedia).toHaveBeenLastCalledWith({
-      video: at720p({ facingMode: "environment" }),
+      video: at1080p({ facingMode: "environment" }),
     });
   });
 
@@ -378,11 +378,14 @@ function fakeGetUserMedia(videoSettings?: MediaTrackSettings): GetUserMedia {
   });
 }
 
-/** Camera constraints with the resolution a request without one is opened at. */
-function at720p(
+/**
+ * Camera constraints with the resolution a request without one is opened at:
+ * 1080p, the camera's default in InterCom (upstream's is 720p).
+ */
+function at1080p(
   constraints: MediaTrackConstraints = {},
 ): MediaTrackConstraints {
-  return { ...constraints, width: 1280, height: 720, frameRate: 30 };
+  return { ...constraints, width: 1920, height: 1080, frameRate: 30 };
 }
 
 /** A browser these devices are unplugged from: asked for one of them exactly, it refuses. */
