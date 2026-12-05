@@ -27,6 +27,7 @@ import {
   type TransportMetadata,
   type VideoCaptureSettings,
   type VideoProcessor,
+  type AudioProcessor,
 } from "@element-hq/matrixrtc-sdk";
 import {
   KnownMembership,
@@ -101,6 +102,8 @@ import {
 } from "../../diagnostics/CallDiagnostics";
 import { describeError, diag } from "../../diagnostics/diag";
 import {
+  followAudioCapture,
+  followAudioProcessor,
   followDevice,
   followMuteState,
   followProcessor,
@@ -156,6 +159,8 @@ import { createFloatingTile } from "../FloatingTile.ts";
 /** How a call captures and encodes the tracks it publishes. */
 export interface CaptureSettings {
   audio?: AudioCaptureSettings;
+  /** Noise suppression and the gate, on the microphone before it is sent. */
+  audioProcessor?: AudioProcessor;
   camera?: VideoCaptureSettings;
   screenShare?: VideoCaptureSettings;
 }
@@ -177,6 +182,7 @@ export function publishRequest(
         source,
         deviceId: mediaDevices.audioInput.selected$.value?.id,
         capture: capture.audio,
+        ...(capture.audioProcessor && { processor: capture.audioProcessor }),
       }
     : {
         source,
@@ -249,6 +255,12 @@ export interface CallViewModelOptions {
   screenShareEgressBudgetMbps?: number;
   /** The background effects state (preparing, supported...) including the processor itself. */
   backgroundEffectsState$?: Behavior<BackgroundEffectsState>;
+  /**
+   * How the microphone is to be captured from now on: a change (noise
+   * suppression switched between the browser's and RNNoise) captures again.
+   * The microphone's processor is `capture.audioProcessor`.
+   */
+  audioCapture$?: Behavior<AudioCaptureSettings | undefined>;
   /**
    * The application hosting Element Call, which can ask it to hang up and wants
    * to know when the user joins or leaves. Defaults to no host.
@@ -606,6 +618,9 @@ export function createCallViewModel$(
     videoProcessor$,
     logger,
   );
+  followAudioProcessor(scope, microphone$, capture.audioProcessor, logger);
+  if (options.audioCapture$)
+    followAudioCapture(scope, microphone$, options.audioCapture$, logger);
 
   // A camera turned on waits for its processor to be known, then to be on
   // the track: LiveKit restarts the track with whatever processor it has then.

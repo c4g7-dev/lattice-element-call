@@ -23,6 +23,7 @@ import {
 } from "../../media-api";
 import { livekitSources, mediaSources } from "./LivekitMediaTrack";
 import { toLivekitProcessor } from "./videoProcessor";
+import { setAudioProcessor } from "./audioProcessor";
 import {
   audioCaptureOptions,
   screenShareAudioDeviceConstraints,
@@ -227,6 +228,18 @@ export class Publisher {
         videoPublishOptions(request.capture),
       );
     else publication = await this.publishScreenShare(request);
+    // The microphone's processor, before the upstream is resumed: while the
+    // member has not joined, nothing has been sent without it
+    if (
+      request.source === "microphone" &&
+      request.processor &&
+      publication?.track instanceof LocalAudioTrack
+    )
+      await setAudioProcessor(publication.track, request.processor).catch(
+        (e: unknown) => {
+          this.logger.error("Failed to set the microphone's processor", e);
+        },
+      );
     // Until the member has joined, the upstream has to stay paused
     if (!this.shouldPublish) await this.pauseUpstreams();
     return publication;

@@ -5,9 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { type VideoProcessor } from "../media-api";
+import { type AudioProcessor, type VideoProcessor } from "../media-api";
 
-const turns = new WeakMap<VideoProcessor, Promise<unknown>>();
+const turns = new WeakMap<VideoProcessor | AudioProcessor, Promise<unknown>>();
 
 /**
  * One operation at a time on a processor. A host shares one across the
@@ -17,7 +17,7 @@ const turns = new WeakMap<VideoProcessor, Promise<unknown>>();
  * processor down without waiting.
  */
 export async function inTurn<T>(
-  processor: VideoProcessor,
+  processor: VideoProcessor | AudioProcessor,
   run: () => Promise<T>,
 ): Promise<T> {
   const turn = (turns.get(processor) ?? Promise.resolve()).then(run, run);

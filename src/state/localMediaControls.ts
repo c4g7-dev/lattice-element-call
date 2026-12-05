@@ -6,7 +6,10 @@ Please see LICENSE in the repository root for full details.
 */
 
 import {
+  type AudioCaptureSettings,
+  type AudioProcessor,
   type Behavior,
+  type LocalAudioMediaTrack,
   type LocalMediaTrack,
   type LocalVideoMediaTrack,
   type ObservableScope,
@@ -257,4 +260,44 @@ export function followProcessor(
         }) ?? Promise.resolve();
     });
   return async () => attached;
+}
+
+/**
+ * The microphone's processor (noise suppression and the gate) on every
+ * microphone track as it is made. The publication already carries it (see
+ * `publishRequest`); this puts it back on a track that came without it.
+ */
+export function followAudioProcessor(
+  scope: ObservableScope,
+  microphone$: Behavior<LocalAudioMediaTrack | undefined>,
+  processor: AudioProcessor | undefined,
+  logger: Logger,
+): void {
+  if (processor === undefined) return;
+  microphone$.pipe(scope.bind()).subscribe((microphone) => {
+    microphone?.setProcessor?.(processor).catch((e: unknown) => {
+      logger.error("Failed to set the microphone's processor", e);
+    });
+  });
+}
+
+/**
+ * The microphone captured again when how it is to be captured changes, such
+ * as noise suppression going from the browser's to RNNoise. The track is
+ * left alone where it already has the settings.
+ */
+export function followAudioCapture(
+  scope: ObservableScope,
+  microphone$: Behavior<LocalAudioMediaTrack | undefined>,
+  capture$: Behavior<AudioCaptureSettings | undefined>,
+  logger: Logger,
+): void {
+  combineLatest([microphone$, capture$])
+    .pipe(scope.bind())
+    .subscribe(([microphone, capture]) => {
+      if (microphone === undefined || capture === undefined) return;
+      microphone.setCapture?.(capture).catch((e: unknown) => {
+        logger.error("Failed to capture the microphone anew", e);
+      });
+    });
 }

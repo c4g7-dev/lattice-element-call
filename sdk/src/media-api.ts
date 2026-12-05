@@ -106,12 +106,33 @@ export interface VideoProcessor {
 }
 
 /**
+ * Transforms the microphone's track before it is sent: noise suppression, a
+ * gate that sends silence while nobody speaks or push to talk is not held.
+ * `init` resolves with the track to send in place of the captured one;
+ * `restart` does the same for a new capture (another device, the microphone
+ * opened again). The captured track stays the device's: muting, the device
+ * and the capture's settings act on it, and the processor follows.
+ */
+export interface AudioProcessor {
+  name: string;
+  init(track: MediaStreamTrack): Promise<MediaStreamTrack>;
+  restart(track: MediaStreamTrack): Promise<MediaStreamTrack>;
+  destroy(): Promise<void>;
+}
+
+/**
  * One thing to publish: a source, where to capture it from and how to encode
  * it. Where the device and the settings are left out, the browser's and
  * LiveKit's defaults apply.
  */
 export type PublishRequest =
-  | { source: "microphone"; deviceId?: string; capture?: AudioCaptureSettings }
+  | {
+      source: "microphone";
+      deviceId?: string;
+      capture?: AudioCaptureSettings;
+      /** Applied before the upstream is resumed, where the backend can process audio. */
+      processor?: AudioProcessor;
+    }
   | {
       source: "camera";
       deviceId?: string;
@@ -291,8 +312,18 @@ export interface LocalMediaTrack {
   setDevice(deviceId: string): Promise<void>;
 }
 
-export interface LocalAudioMediaTrack
-  extends AudioMediaTrack, LocalMediaTrack {}
+export interface LocalAudioMediaTrack extends AudioMediaTrack, LocalMediaTrack {
+  /**
+   * Noise suppression and the like; undefined removes the processor. Only
+   * where the backend sends the track (not on a lobby's).
+   */
+  setProcessor?(processor: AudioProcessor | undefined): Promise<void>;
+  /**
+   * Captures again with other settings, on the same device, where they differ
+   * from the ones in use. Only where the backend sends the track.
+   */
+  setCapture?(capture: AudioCaptureSettings): Promise<void>;
+}
 
 export interface LocalVideoMediaTrack extends VideoMediaTrack, LocalMediaTrack {
   /**
