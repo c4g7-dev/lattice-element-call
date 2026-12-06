@@ -31,9 +31,14 @@ import {
   type LocalVideoMediaTrack,
   type MediaSource,
   type PublishRequest,
+  type ScreenShareAudioSource,
 } from "../../media-api";
 import { type EncryptionSystem } from "../../encryption";
-import { FailToStartLivekitConnection, toMatrixRTCError } from "../../errors";
+import {
+  FailToStartLivekitConnection,
+  MatrixRTCError,
+  toMatrixRTCError,
+} from "../../errors";
 import { type Behavior } from "../../reactive/Behavior";
 import {
   type Epoch,
@@ -202,6 +207,30 @@ export function createLivekitLocalMedia({
     await publisher$.value?.unpublish(published);
   };
 
+  const changeScreenShareSource = async (
+    request: Extract<PublishRequest, { source: "screenShare" }>,
+  ): Promise<void> => {
+    const publisher = publisher$.value;
+    if (!publisher)
+      throw new MatrixRTCError("There is no screen share to change");
+    await publisher.changeScreenShareSource(request);
+  };
+
+  const setScreenShareAudio = async (
+    audio: false | ScreenShareAudioSource,
+  ): Promise<void> => {
+    const publisher = publisher$.value;
+    if (!publisher)
+      throw new MatrixRTCError(
+        "There is no screen share to change the audio of",
+      );
+    await publisher.setScreenShareAudio(audio);
+    // A reconnection publishes the share with the audio it has now
+    const wanted = desired.get("screenShare");
+    if (wanted?.request.source === "screenShare")
+      wanted.request = { ...wanted.request, audio };
+  };
+
   const setAudioOutputDeviceId = async (deviceId: string): Promise<void> => {
     audioOutputDeviceId$.next(deviceId);
     await publisher$.value?.setAudioOutputDevice(deviceId);
@@ -216,6 +245,8 @@ export function createLivekitLocalMedia({
     publishError$,
     publish,
     unpublish,
+    changeScreenShareSource,
+    setScreenShareAudio,
     setAudioOutputDeviceId,
   };
 }

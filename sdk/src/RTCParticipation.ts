@@ -302,6 +302,10 @@ export function createRTCParticipation(
       remoteMembers$,
       publish: async (request) => backend.local.publish(request),
       unpublish: async (source) => backend.local.unpublish(source),
+      changeScreenShareSource: async (request) =>
+        backend.local.changeScreenShareSource(request),
+      setScreenShareAudio: async (audio) =>
+        backend.local.setScreenShareAudio(audio),
       keyRotationSuppressed$: createKeyRotationSuppressed$(scope, jsSdkSession),
       connectedTransports$: transports.connected$,
       setAudioOutputDeviceId: async (deviceId) =>

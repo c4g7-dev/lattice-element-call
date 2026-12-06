@@ -285,6 +285,16 @@ describe("createLivekitLocalMedia", () => {
     expect(second.participant.setMicrophoneEnabled).not.toHaveBeenCalled();
   });
 
+  it("refuses to change a screen share before there is anything to publish on", async () => {
+    const { media } = setup();
+    await expect(media.setScreenShareAudio(false)).rejects.toThrow(
+      "There is no screen share",
+    );
+    await expect(
+      media.changeScreenShareSource({ source: "screenShare" }),
+    ).rejects.toThrow("There is no screen share");
+  });
+
   it("unpublishes a source, the screen share audio with its video", async () => {
     const { media, connectionMap$, localTransport$ } = setup();
     const { connection, participant } = fakeConnection();

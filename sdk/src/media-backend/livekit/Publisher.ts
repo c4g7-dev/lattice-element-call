@@ -7,6 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import {
   LocalAudioTrack,
+  type LocalTrack,
   type LocalTrackPublication,
   LocalVideoTrack,
   ParticipantEvent,
@@ -20,6 +21,7 @@ import {
   type LocalMedia,
   type MediaSource,
   type PublishRequest,
+  type ScreenShareAudioSource,
 } from "../../media-api";
 import { livekitSources, mediaSources } from "./LivekitMediaTrack";
 import { toLivekitProcessor } from "./videoProcessor";
@@ -30,6 +32,7 @@ import {
   screenShareAudioPublishOptions,
   screenShareCaptureOptions,
   screenSharePublishOptions,
+  systemAudioCaptureOptions,
   videoCaptureOptions,
   videoPublishOptions,
 } from "./publishOptions";
@@ -67,6 +70,8 @@ export class Publisher {
   private screenSharePending: Promise<LocalTrackPublication> | undefined;
   /** The audio device opened to carry a screen share's audio, to be closed with it. */
   private screenShareAudioDevice: MediaStreamTrack | undefined;
+  /** The application's track sent as the screen share's audio: its to stop, never ours. */
+  private screenShareAudioAppTrack: MediaStreamTrack | undefined;
 
   /**
    * @param media - What a lobby opened ahead of the join, published in place
@@ -328,11 +333,13 @@ export class Publisher {
       ) {
         // The picker may have offered audio of its own, which was not asked for
         systemAudio?.stop();
-        if (participant.getTrackPublication(Track.Source.ScreenShare))
+        if (participant.getTrackPublication(Track.Source.ScreenShare)) {
+          this.screenShareAudioAppTrack = request.audio.track;
           await participant.publishTrack(
             request.audio.track,
             screenShareAudioPublishOptions,
           );
+        }
       } else if (systemAudio !== undefined)
         await participant.publishTrack(
           systemAudio,
@@ -349,6 +356,134 @@ export class Publisher {
   private stopScreenShareAudioDevice(): void {
     this.screenShareAudioDevice?.stop();
     this.screenShareAudioDevice = undefined;
+    this.screenShareAudioAppTrack = undefined;
+  }
+
+  /**
+   * Captures another screen or window for the share that is on, with the
+   * browser's picker, and sends it in place of the one shared now: the
+   * publication stays, and with it every viewer's subscription. Only the
+   * picture changes; the share's audio carries on as it is. A processor on
+   * the share (a rotation) is restarted on the new capture by LiveKit.
+   * Rejects, changing nothing, where the user cancels the picker or nothing
+   * is shared.
+   */
+  public async changeScreenShareSource(
+    request: Extract<PublishRequest, { source: "screenShare" }>,
+  ): Promise<void> {
+    const participant = this.room.localParticipant;
+    const current = participant.getTrackPublication(
+      Track.Source.ScreenShare,
+    )?.track;
+    if (!isReplaceable(current))
+      throw new Error("There is no screen share to change");
+    const tracks = await participant.createScreenTracks(
+      screenShareCaptureOptions({ ...request, audio: false }),
+    );
+    const video = tracks.find((track) => track.kind === Track.Kind.Video);
+    // The picker's audio, which was not asked for, is never used
+    for (const track of tracks) if (track !== video) track.stop();
+    if (video === undefined) throw new Error("The screen capture has no video");
+    // The share may have been stopped while the picker was open
+    if (
+      participant.getTrackPublication(Track.Source.ScreenShare)?.track !==
+      current
+    ) {
+      video.stop();
+      throw new Error("The screen share ended while another was picked");
+    }
+    const hint = request.capture?.contentHint;
+    if (hint !== undefined && "contentHint" in video.mediaStreamTrack)
+      video.mediaStreamTrack.contentHint = hint;
+    try {
+      // LiveKit's to stop from now on, the one before included
+      await current.replaceTrack(video.mediaStreamTrack, {
+        userProvidedTrack: false,
+      });
+    } catch (e) {
+      video.stop();
+      throw e;
+    }
+    await followBackupCodecs(current, video.mediaStreamTrack);
+    // The encoding follows the size of what is shared now
+    const options = screenSharePublishOptions(
+      request.capture,
+      video.mediaStreamTrack.getSettings(),
+    );
+    const encoding = options?.screenShareEncoding;
+    const sender = current.sender;
+    if (encoding !== undefined && sender !== undefined) {
+      const params = sender.getParameters();
+      const [first] = params.encodings ?? [];
+      if (first !== undefined) {
+        first.maxBitrate = encoding.maxBitrate;
+        if (encoding.maxFramerate !== undefined)
+          first.maxFramerate = encoding.maxFramerate;
+        first.scaleResolutionDownBy =
+          (encoding as RTCRtpEncodingParameters).scaleResolutionDownBy ?? 1;
+        await sender.setParameters(params).catch((e: unknown) => {
+          this.logger.error("Failed to re-encode the changed screen share", e);
+        });
+      }
+    }
+  }
+
+  /**
+   * Changes where the audio of the screen share that is on comes from: none
+   * (its audio publication goes), the system's (a new capture of the shared
+   * source with the system's sound, which the host may grant without a
+   * picker), a device, or a track of the application's. The new audio takes
+   * the place of the old on its publication where there is one, so viewers
+   * keep it; the old is stopped unless it is the application's.
+   * Rejects, leaving the audio as it was, where the new one cannot be opened.
+   */
+  public async setScreenShareAudio(
+    audio: false | ScreenShareAudioSource,
+  ): Promise<void> {
+    const participant = this.room.localParticipant;
+    if (!participant.getTrackPublication(Track.Source.ScreenShare))
+      throw new Error("There is no screen share to change the audio of");
+    const next = await openScreenShareAudio(audio);
+    const own = next !== undefined && audio !== false && audio.kind !== "track";
+    // The share may have been stopped while the audio was opened
+    if (!participant.getTrackPublication(Track.Source.ScreenShare)) {
+      if (own) next.stop();
+      return;
+    }
+    const current = participant.getTrackPublication(
+      Track.Source.ScreenShareAudio,
+    )?.track;
+    const previous = current?.mediaStreamTrack;
+    const previousIsApps =
+      previous !== undefined && previous === this.screenShareAudioAppTrack;
+    const previousDevice = this.screenShareAudioDevice;
+    try {
+      if (next === undefined) {
+        if (current) await participant.unpublishTrack(current, !previousIsApps);
+      } else if (isReplaceable(current)) {
+        // Taken as the application's: LiveKit leaves the old one alone,
+        // which is stopped below unless it is the application's
+        await current.replaceTrack(next, { userProvidedTrack: true });
+      } else {
+        await participant.publishTrack(next, screenShareAudioPublishOptions);
+      }
+    } catch (e) {
+      if (own) next.stop();
+      throw e;
+    }
+    if (previous !== undefined && previous !== next && !previousIsApps)
+      previous.stop();
+    if (previousDevice !== undefined && previousDevice !== next)
+      previousDevice.stop();
+    this.screenShareAudioDevice =
+      typeof audio === "object" && audio.kind === "device" ? next : undefined;
+    // A track of LiveKit's own making stops with the share; ours and the
+    // application's are told apart from it only for stopping on a change
+    this.screenShareAudioAppTrack =
+      typeof audio === "object" && audio.kind === "track"
+        ? audio.track
+        : undefined;
+    if (!this.shouldPublish) await this.pauseUpstreams();
   }
 
   /**
@@ -456,5 +591,69 @@ export class Publisher {
   public async setAudioOutputDevice(deviceId: string): Promise<void> {
     if (this.room.getActiveDevice("audiooutput") === deviceId) return;
     await this.room.switchActiveDevice("audiooutput", deviceId);
+  }
+}
+
+/** A published track whose capture can be swapped under its publication. */
+function isReplaceable(
+  track: LocalTrack | undefined,
+): track is LocalTrack & Pick<LocalTrack, "replaceTrack"> {
+  return track !== undefined && typeof track.replaceTrack === "function";
+}
+
+/**
+ * A video track sent in a backup codec too (VP8 beside AV1, for viewers who
+ * cannot decode AV1) sends a copy of its capture there, which LiveKit only
+ * renews on a restart of its own: on a new capture it is renewed here, the
+ * copy of the old one stopped, so that those viewers see the new one too.
+ * A processor's output goes there as it is, as LiveKit sends it.
+ */
+async function followBackupCodecs(
+  track: LocalTrack,
+  capture: MediaStreamTrack,
+): Promise<void> {
+  if (!(track instanceof LocalVideoTrack)) return;
+  const processed = track.getProcessor()?.processedTrack;
+  for (const backup of track.simulcastCodecs.values()) {
+    const old = backup.mediaStreamTrack;
+    backup.mediaStreamTrack = capture.clone();
+    old.stop();
+    if (!backup.sender || backup.sender.transport?.state === "closed") continue;
+    await backup.sender.replaceTrack(processed ?? backup.mediaStreamTrack);
+  }
+}
+
+/**
+ * Opens what a screen share's audio is to come from: nothing, the track the
+ * application made, a device, or the system's sound from a new capture of
+ * the screen (of which only the audio is kept). Rejects where it cannot be
+ * opened, the user's refusal included.
+ */
+async function openScreenShareAudio(
+  audio: false | ScreenShareAudioSource,
+): Promise<MediaStreamTrack | undefined> {
+  if (audio === false) return undefined;
+  switch (audio.kind) {
+    case "track":
+      return audio.track;
+    case "device": {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: screenShareAudioDeviceConstraints(audio.deviceId),
+      });
+      const [device] = stream.getAudioTracks();
+      if (device === undefined) throw new Error("The device gave no audio");
+      return device;
+    }
+    case "system": {
+      const stream = await navigator.mediaDevices.getDisplayMedia(
+        systemAudioCaptureOptions(),
+      );
+      // The picture is the share's already: only its sound is wanted
+      for (const track of stream.getVideoTracks()) track.stop();
+      const [sound] = stream.getAudioTracks();
+      if (sound === undefined)
+        throw new Error("The capture brought no system audio");
+      return sound;
+    }
   }
 }

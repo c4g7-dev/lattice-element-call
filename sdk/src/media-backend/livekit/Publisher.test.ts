@@ -504,6 +504,201 @@ describe("Publisher", () => {
         expect(device.stop).toHaveBeenCalled();
       });
 
+      describe("while it is on", () => {
+        let params: RTCRtpSendParameters;
+        let setParameters: ReturnType<typeof vi.fn>;
+
+        // A capture whose video can take another's place on its sender
+        function replaceable(
+          settings: MediaTrackSettings,
+          withAudio = false,
+        ): LocalTrack[] {
+          const tracks = captured(settings, withAudio);
+          params = {
+            encodings: [{ maxBitrate: 1, maxFramerate: 30 }],
+          } as RTCRtpSendParameters;
+          setParameters = vi.fn().mockResolvedValue(undefined);
+          Object.assign(tracks[0], {
+            sender: { getParameters: () => params, setParameters },
+          });
+          if (withAudio)
+            Object.assign(tracks[1], {
+              mediaStreamTrack: fakeMediaStreamTrack("audio"),
+            });
+          return tracks;
+        }
+
+        it("shows another source in place of the shared one, on the same publication", async () => {
+          const createScreenTracks = vi
+            .spyOn(participant, "createScreenTracks")
+            .mockResolvedValueOnce(replaceable({ width: 1920, height: 1080 }));
+          await publisher.publish(sharp);
+          const shared = track(Track.Source.ScreenShare)!;
+          const published = vi.mocked(participant.publishTrack).mock.calls
+            .length;
+          const next = captured({ width: 2560, height: 1440 }, true);
+          createScreenTracks.mockResolvedValueOnce(next);
+
+          await publisher.changeScreenShareSource(sharp);
+
+          expect(createScreenTracks).toHaveBeenLastCalledWith(
+            expect.objectContaining({ audio: false }),
+          );
+          expect(shared.replaceTrack).toHaveBeenCalledWith(
+            next[0].mediaStreamTrack,
+            { userProvidedTrack: false },
+          );
+          // Nothing published or taken down: the viewers keep the share
+          expect(participant.publishTrack).toHaveBeenCalledTimes(published);
+          expect(participant.unpublishTrack).not.toHaveBeenCalled();
+          expect(track(Track.Source.ScreenShare)).toBe(shared);
+          // The picker's audio, not asked for, is let go of
+          expect(next[1].stop).toHaveBeenCalled();
+          // Encoded for the new size, with the hint asked for
+          expect(next[0].mediaStreamTrack.contentHint).toBe("detail");
+          expect(setParameters).toHaveBeenCalledOnce();
+          expect(params.encodings[0]).toMatchObject({
+            maxBitrate: 15_059_200,
+            maxFramerate: 30,
+            scaleResolutionDownBy: 1,
+          });
+        });
+
+        it("changes nothing where the picker is closed", async () => {
+          const createScreenTracks = vi
+            .spyOn(participant, "createScreenTracks")
+            .mockResolvedValueOnce(replaceable({ width: 1920, height: 1080 }));
+          await publisher.publish(sharp);
+          const shared = track(Track.Source.ScreenShare)!;
+          createScreenTracks.mockRejectedValueOnce(
+            new DOMException("Permission denied", "NotAllowedError"),
+          );
+
+          await expect(
+            publisher.changeScreenShareSource(sharp),
+          ).rejects.toThrow();
+          expect(shared.replaceTrack).not.toHaveBeenCalled();
+          expect(track(Track.Source.ScreenShare)).toBe(shared);
+        });
+
+        it("lets the new capture go where the share ended while the picker was open", async () => {
+          const createScreenTracks = vi
+            .spyOn(participant, "createScreenTracks")
+            .mockResolvedValueOnce(replaceable({ width: 1920, height: 1080 }));
+          await publisher.publish(sharp);
+          const next = captured({ width: 2560, height: 1440 });
+          createScreenTracks.mockImplementationOnce(async () => {
+            await participant.unpublishTrack(track(Track.Source.ScreenShare)!);
+            return next;
+          });
+
+          await expect(
+            publisher.changeScreenShareSource(sharp),
+          ).rejects.toThrow();
+          expect(next[0].stop).toHaveBeenCalled();
+        });
+
+        it("refuses where nothing is shared", async () => {
+          await expect(
+            publisher.changeScreenShareSource(sharp),
+          ).rejects.toThrow();
+          await expect(publisher.setScreenShareAudio(false)).rejects.toThrow();
+        });
+
+        it("takes the picker's audio away for no sound", async () => {
+          vi.spyOn(participant, "createScreenTracks").mockResolvedValue(
+            replaceable({ width: 1920, height: 1080 }, true),
+          );
+          await publisher.publish({ source: "screenShare" });
+          const audio = track(Track.Source.ScreenShareAudio)!;
+
+          await publisher.setScreenShareAudio(false);
+
+          expect(participant.unpublishTrack).toHaveBeenCalledWith(audio, true);
+          expect(track(Track.Source.ScreenShareAudio)).toBeUndefined();
+          expect(track(Track.Source.ScreenShare)).toBeDefined();
+        });
+
+        it("captures the system's sound again in place of the application's mix, without stopping the mix", async () => {
+          vi.spyOn(participant, "createScreenTracks").mockResolvedValue(
+            replaceable({ width: 1920, height: 1080 }),
+          );
+          const mix = fakeMediaStreamTrack("audio");
+          await publisher.publish({
+            ...sharp,
+            audio: { kind: "track", track: mix },
+          });
+          const audio = track(Track.Source.ScreenShareAudio)!;
+          const system = fakeMediaStreamTrack("audio");
+          const pictureOnly = fakeMediaStreamTrack("video");
+          const getDisplayMedia = vi.fn().mockResolvedValue({
+            getAudioTracks: () => [system],
+            getVideoTracks: () => [pictureOnly],
+          });
+          vi.stubGlobal("navigator", {
+            mediaDevices: { getUserMedia, getDisplayMedia },
+          });
+
+          await publisher.setScreenShareAudio({ kind: "system" });
+
+          expect(getDisplayMedia).toHaveBeenCalledWith(
+            expect.objectContaining({ systemAudio: "include" }),
+          );
+          // The capture's picture is not wanted, only its sound
+          expect(pictureOnly.stop).toHaveBeenCalled();
+          expect(audio.replaceTrack).toHaveBeenCalledWith(system, {
+            userProvidedTrack: true,
+          });
+          expect(mix.stop).not.toHaveBeenCalled();
+          expect(track(Track.Source.ScreenShareAudio)).toBe(audio);
+        });
+
+        it("leaves the audio as it was where the system's sound does not come", async () => {
+          vi.spyOn(participant, "createScreenTracks").mockResolvedValue(
+            replaceable({ width: 1920, height: 1080 }, true),
+          );
+          await publisher.publish({ source: "screenShare" });
+          const audio = track(Track.Source.ScreenShareAudio)!;
+          const pictureOnly = fakeMediaStreamTrack("video");
+          vi.stubGlobal("navigator", {
+            mediaDevices: {
+              getUserMedia,
+              getDisplayMedia: vi.fn().mockResolvedValue({
+                getAudioTracks: () => [],
+                getVideoTracks: () => [pictureOnly],
+              }),
+            },
+          });
+
+          await expect(
+            publisher.setScreenShareAudio({ kind: "system" }),
+          ).rejects.toThrow();
+          expect(pictureOnly.stop).toHaveBeenCalled();
+          expect(audio.replaceTrack).not.toHaveBeenCalled();
+          expect(track(Track.Source.ScreenShareAudio)).toBe(audio);
+        });
+
+        it("publishes the mix anew where the share had lost its sound", async () => {
+          vi.spyOn(participant, "createScreenTracks").mockResolvedValue(
+            replaceable({ width: 1920, height: 1080 }, true),
+          );
+          await publisher.publish({ source: "screenShare" });
+          await publisher.setScreenShareAudio(false);
+          const mix = fakeMediaStreamTrack("audio");
+
+          await publisher.setScreenShareAudio({ kind: "track", track: mix });
+
+          expect(participant.publishTrack).toHaveBeenLastCalledWith(mix, {
+            source: Track.Source.ScreenShareAudio,
+            audioPreset: { maxBitrate: 192_000 },
+            dtx: false,
+            red: false,
+            forceStereo: true,
+          });
+          expect(track(Track.Source.ScreenShareAudio)).toBeDefined();
+        });
+      });
+
       it("joins a second request to the capture that is under way", async () => {
         const createScreenTracks = vi
           .spyOn(participant, "createScreenTracks")
@@ -706,6 +901,11 @@ function fakeLocalTrack(source: Track.Source): LocalTrack {
       return state.isUpstreamPaused;
     },
     stop: vi.fn(),
+    // What a published track's sender sends from now on
+    replaceTrack: vi.fn(async (next: MediaStreamTrack) => {
+      Object.assign(track, { mediaStreamTrack: next });
+      return Promise.resolve(track);
+    }),
     mute: vi.fn(async () => {
       state.isMuted = true;
       return Promise.resolve(track);

@@ -111,6 +111,20 @@ export function screenShareCaptureOptions({
   };
 }
 
+/**
+ * What a capture is asked for that is made only for the system's sound, for
+ * a share that is on: the picture is dropped at once, so it is asked for as
+ * small and as seldom as the browser allows.
+ */
+export function systemAudioCaptureOptions(): DisplayMediaStreamOptions {
+  return {
+    video: { width: { max: 320 }, height: { max: 320 }, frameRate: { max: 1 } },
+    audio: rawAudio as MediaTrackConstraints,
+    // Not in the typings yet: Chromium's switches for the system's sound
+    ...({ systemAudio: "include", selfBrowserSurface: "include" } as object),
+  };
+}
+
 /** The constraints a device is opened with to carry a screen share's audio. */
 export function screenShareAudioDeviceConstraints(
   deviceId: string,
@@ -127,14 +141,21 @@ export const screenShareAudioPublishOptions: TrackPublishOptions = {
   forceStereo: true,
 };
 
-/** The factor a capture of this size is scaled down by before it is sent; 1 for none. */
+/**
+ * The factor a capture of this size is scaled down by before it is sent; 1
+ * for none. The box is fitted either way round: a screen turned upright is
+ * as sharp as the same screen lying.
+ */
 export function screenShareScale(
   settings: Pick<VideoCaptureSettings, "fitWithin">,
   size: { width?: number; height?: number } | undefined,
 ): number {
   const fit = settings.fitWithin;
   if (fit === undefined || !size?.width || !size.height) return 1;
-  const factor = Math.max(size.width / fit.width, size.height / fit.height);
+  const factor = Math.max(
+    Math.max(size.width, size.height) / Math.max(fit.width, fit.height),
+    Math.min(size.width, size.height) / Math.min(fit.width, fit.height),
+  );
   if (factor <= 1) return 1;
   return fit.integer ? Math.ceil(factor) : factor;
 }

@@ -187,6 +187,10 @@ describe("screenSharePublishOptions", () => {
     expect(screenShareScale(settings, { width: 5120, height: 2880 })).toBe(2);
     expect(screenShareScale(settings, { width: 3440, height: 1440 })).toBe(1);
     expect(screenShareScale(settings, { width: 1920, height: 1080 })).toBe(1);
+    // A screen turned upright is not halved for being taller than the box
+    expect(screenShareScale(settings, { width: 1200, height: 1920 })).toBe(1);
+    expect(screenShareScale(settings, { width: 1440, height: 2560 })).toBe(1);
+    expect(screenShareScale(settings, { width: 2160, height: 3840 })).toBe(2);
   });
 
   it("captures at the source's own size with the frame rate as a constraint", () => {

@@ -173,6 +173,8 @@ function setup(
         publishError$: constant(null),
         publish: vi.fn(),
         unpublish: vi.fn(),
+        changeScreenShareSource: vi.fn(),
+        setScreenShareAudio: vi.fn(),
         tracks$: constant(null),
         encryptionError$: EMPTY,
       },

@@ -27,6 +27,7 @@ import {
   type MediaSource,
   type MemberMedia,
   type PublishRequest,
+  type ScreenShareAudioSource,
 } from "./media-api";
 import { type MediaBackendFactory } from "./media-backend/api";
 import { type EncryptionSystem } from "./encryption";
@@ -189,6 +190,22 @@ export interface RTCParticipation {
   ): Promise<LocalAudioMediaTrack | LocalVideoMediaTrack>;
   /** Removes one of our publications; a screen share takes its audio with it. */
   unpublish(source: MediaSource): Promise<void>;
+  /**
+   * Captures another screen or window for the screen share that is on, with
+   * the browser's picker, and sends it in its place on the same publication,
+   * so that viewers keep watching. The share's audio carries on as it is.
+   * Rejects, changing nothing, where the user cancels or nothing is shared.
+   */
+  changeScreenShareSource(
+    request: Extract<PublishRequest, { source: "screenShare" }>,
+  ): Promise<void>;
+  /**
+   * Changes where the audio of the screen share that is on comes from: none,
+   * the system's (a new capture of the shared source for its sound), a
+   * device or a track of the application's. Rejects, leaving the audio as it
+   * was, where the new one cannot be opened.
+   */
+  setScreenShareAudio(audio: false | ScreenShareAudioSource): Promise<void>;
 
   /**
    * Whether the slot has grown large enough that MatrixRTC has stopped

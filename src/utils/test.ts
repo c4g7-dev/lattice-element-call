@@ -548,6 +548,8 @@ export function mockRTCParticipation(
       ),
     ),
     unpublish: vi.fn(async () => Promise.resolve()),
+    changeScreenShareSource: vi.fn(async () => Promise.resolve()),
+    setScreenShareAudio: vi.fn(async () => Promise.resolve()),
     keyRotationSuppressed$,
     connectedTransports$,
     setAudioOutputDeviceId: vi.fn(async () => Promise.resolve()),
