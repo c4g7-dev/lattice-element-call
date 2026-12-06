@@ -196,6 +196,8 @@ unconditionally select the container so we can use cqmin units */
 .nameTag {
   grid-area: nameTag;
   place-self: end start;
+  /* InterCom: raised above controls drawn over the tile, as its button is */
+  margin-block-end: var(--media-view-fg-lift, 0px);
   padding: var(--cpd-space-1x);
   padding-block: var(--cpd-space-1x);
   color: var(--cpd-color-text-primary);
@@ -256,6 +258,7 @@ unconditionally select the container so we can use cqmin units */
 }
 
 .fg > button {
+  margin-block-end: var(--media-view-fg-lift, 0px);
   appearance: none;
   border: none;
   border-radius: var(--intercom-radius-control, var(--cpd-radius-pill-effect));

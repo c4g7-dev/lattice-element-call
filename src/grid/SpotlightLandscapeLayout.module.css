@@ -11,7 +11,13 @@ Please see LICENSE in the repository root for full details.
   --gap: 20px;
   gap: var(--gap);
   --grid-slot-width: 180px;
-  grid-template-columns: 1fr var(--grid-slot-width);
+  /* InterCom: the columns are given (spotlightLandscapeArrangement.ts), so
+  that the spotlight and the strip stay together where the spotlight cannot
+  use the whole width */
+  grid-template-columns:
+    var(--spotlight-width, 1fr)
+    var(--strip-width, var(--grid-slot-width));
+  justify-content: center;
   grid-template-rows: minmax(1fr, auto);
   padding-inline: var(--gap);
 }
@@ -37,6 +43,8 @@ unconditionally select the container so we can use cq units */
   gap: var(--gap);
   justify-content: center;
   align-content: center;
+  /* InterCom: clear of the controls drawn over the call */
+  padding-block: var(--strip-padding-start, 0) var(--strip-padding-end, 0);
 }
 
 .grid > .slot {

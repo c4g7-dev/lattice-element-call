@@ -5,15 +5,20 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { type FC, type ReactNode } from "react";
+import { type CSSProperties, type FC, type ReactNode } from "react";
 import classNames from "classnames";
 
-import { type CallLayout } from "./CallLayout";
+import { type Bounds, type CallLayout } from "./CallLayout";
+import {
+  arrangeSpotlightLandscape,
+  type ControlsClearance,
+  noClearance,
+} from "./spotlightLandscapeArrangement";
 import { type SpotlightLandscapeLayout as SpotlightLandscapeLayoutModel } from "../state/layout-types.ts";
 import styles from "./SpotlightLandscapeLayout.module.css";
 import { useUpdateLayout, useVisibleTiles } from "./Grid";
 import { type MediaViewModel } from "../state/media/MediaViewModel.ts";
-import { type Behavior } from "../state/Behavior.ts";
+import { type Behavior, constant } from "../state/Behavior.ts";
 import { useBehavior } from "../useBehavior.ts";
 
 /**
@@ -24,7 +29,7 @@ import { useBehavior } from "../useBehavior.ts";
  */
 export const makeSpotlightLandscapeLayout: CallLayout<
   SpotlightLandscapeLayoutModel
-> = ({ minBounds$ }) => ({
+> = ({ minBounds$, controlsClearance$ }) => ({
   foreground: "scrolling",
 
   fixed: function SpotlightLandscapeLayoutFixed({
@@ -33,10 +38,10 @@ export const makeSpotlightLandscapeLayout: CallLayout<
     Slot,
   }): ReactNode {
     useUpdateLayout();
-    useBehavior(minBounds$);
+    const style = useArrangement(minBounds$, controlsClearance$, model);
 
     return (
-      <div ref={ref} className={styles.layer}>
+      <div ref={ref} className={styles.layer} style={style}>
         <div className={styles.spotlight}>
           <Slot
             className={styles.slot}
@@ -56,10 +61,10 @@ export const makeSpotlightLandscapeLayout: CallLayout<
   }): ReactNode {
     useUpdateLayout();
     useVisibleTiles(model.setVisibleTiles);
-    useBehavior(minBounds$);
+    const style = useArrangement(minBounds$, controlsClearance$, model);
 
     return (
-      <div ref={ref} className={styles.layer}>
+      <div ref={ref} className={styles.layer} style={style}>
         <SpotlightSlot media$={model.spotlight.vm.media$} />
         <div className={styles.grid}>
           {model.shares.map((share) => (
@@ -78,6 +83,34 @@ export const makeSpotlightLandscapeLayout: CallLayout<
     );
   },
 });
+
+const noControlsClearance$ = constant(noClearance);
+
+/**
+ * The spotlight and the strip as one group, the strip clear of the controls
+ * (InterCom): the same in both layers, so that the slots of the one line up
+ * with those of the other.
+ */
+function useArrangement(
+  minBounds$: Behavior<Bounds>,
+  controlsClearance$: Behavior<ControlsClearance> | undefined,
+  model: SpotlightLandscapeLayoutModel,
+): CSSProperties {
+  const { width, height } = useBehavior(minBounds$);
+  const clearance = useBehavior(controlsClearance$ ?? noControlsClearance$);
+  const a = arrangeSpotlightLandscape(
+    width,
+    height,
+    model.shares.length + model.grid.length,
+    clearance,
+  );
+  return {
+    "--spotlight-width": `${a.spotlightWidth}px`,
+    "--strip-width": `${a.stripWidth}px`,
+    "--strip-padding-start": `${a.stripPadding.start}px`,
+    "--strip-padding-end": `${a.stripPadding.end}px`,
+  } as CSSProperties;
+}
 
 interface SpotlightSlotProps {
   media$: Behavior<MediaViewModel[]>;

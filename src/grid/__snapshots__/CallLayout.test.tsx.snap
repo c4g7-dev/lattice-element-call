@@ -66,6 +66,7 @@ exports[`one-on-one mobile layout 1`] = `
   </div>
   <div
     class="_layer_c81c30"
+    style="--call-view-controls-clearance-top: 0px; --call-view-controls-clearance-bottom: 0px;"
   >
     <div
       class="_pip_c81c30"
@@ -90,6 +91,7 @@ exports[`spotlight expanded layout 1`] = `
   </div>
   <div
     class="_layer_e70191"
+    style="--call-view-controls-clearance-top: 0px; --call-view-controls-clearance-bottom: 0px;"
   >
     <div
       class="_pip_e70191"
@@ -105,6 +107,7 @@ exports[`spotlight landscape layout 1`] = `
 <div>
   <div
     class="_layer_29809c"
+    style="--spotlight-width: 560px; --strip-width: 180px; --strip-padding-start: 0px; --strip-padding-end: 0px;"
   >
     <div
       class="_spotlight_29809c"
@@ -120,6 +123,7 @@ exports[`spotlight landscape layout 1`] = `
   </div>
   <div
     class="_layer_29809c"
+    style="--spotlight-width: 560px; --strip-width: 180px; --strip-padding-start: 0px; --strip-padding-end: 0px;"
   >
     <div
       class="_spotlight_29809c"

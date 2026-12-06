@@ -1433,8 +1433,13 @@ export function createCallViewModel$(
    */
   const portraitPipTile = {
     ...createFloatingTile(scope, { inline: "end", block: "end" }),
-    size$: scope.behavior(
-      showFooter$.pipe(map((showFooter) => (showFooter ? "lg" : "sm"))),
+    // On a desktop the controls come and go with the pointer, and the PiP
+    // keeps its size (InterCom): it would grow and shrink as the pointer
+    // crossed the call
+    size$: scope.behavior<"sm" | "lg">(
+      platform === "desktop"
+        ? of("lg")
+        : showFooter$.pipe(map((showFooter) => (showFooter ? "lg" : "sm"))),
     ),
   };
 

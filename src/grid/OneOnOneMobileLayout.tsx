@@ -14,6 +14,7 @@ import { type CallLayout } from "./CallLayout";
 import styles from "./OneOnOneMobileLayout.module.css";
 import { type SlotProps, useUpdateLayout } from "./Grid";
 import { useBehavior } from "../useBehavior";
+import { useControlsClearanceStyle } from "./useControlsClearanceStyle";
 import { type FloatingTile } from "../state/FloatingTile.ts";
 import {
   type GridTileViewModel,
@@ -51,7 +52,7 @@ const PipSlot: FC<PipSlotProps> = ({ model, Slot }) => {
  */
 export const makeOneOnOneMobileLayout: CallLayout<
   OneOnOneMobileLayoutModel
-> = () => ({
+> = ({ controlsClearance$ }) => ({
   foreground: "scrolling",
 
   fixed: function OneOnOneMobileLayoutFixed({ ref, model, Slot }): ReactNode {
@@ -73,8 +74,10 @@ export const makeOneOnOneMobileLayout: CallLayout<
     Slot,
   }): ReactNode {
     useUpdateLayout();
+    // InterCom: the PiP keeps clear of the controls drawn over the call
+    const style = useControlsClearanceStyle(controlsClearance$);
     return (
-      <div ref={ref} className={styles.layer}>
+      <div ref={ref} className={styles.layer} style={style}>
         {model.pip && <PipSlot model={model.pip} Slot={Slot} />}
       </div>
     );
