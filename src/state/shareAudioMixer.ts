@@ -276,11 +276,14 @@ export function createShareAudioMix(
     new ShareAudioMixer(options),
 ): {
   /**
-   * Starts the mix for a share that is about to start.
+   * Starts the mix for a share that is about to start, or for one that is
+   * on and is to have it from now on.
+   * @param systemAudio - whether the picker can give the system's sound at
+   *   all; where it cannot, a share set to it is given the (silent) mix
    * @returns the track to publish as the share's audio, or undefined where
    *   the audio is the screen picker's own or cannot be mixed
    */
-  start: () => MediaStreamTrack | undefined;
+  start: (systemAudio?: boolean) => MediaStreamTrack | undefined;
   /** Ends the mix with the share: every source and device is let go of. */
   end: () => void;
 } {
@@ -296,9 +299,12 @@ export function createShareAudioMix(
     mixer = undefined;
     diag("share_audio_mix", { change: "end" });
   };
-  const start = (): MediaStreamTrack | undefined => {
+  const start = (systemAudio = true): MediaStreamTrack | undefined => {
     end();
-    if (shareAudioMode(screenShareAudioSource.getValue()) === "system")
+    if (
+      systemAudio &&
+      shareAudioMode(screenShareAudioSource.getValue()) === "system"
+    )
       return undefined;
     try {
       const started = makeMixer({ host });

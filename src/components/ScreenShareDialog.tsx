@@ -7,6 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import { type ChangeEvent, type FC, type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
+import { type TFunction } from "i18next";
 import { Button } from "@vector-im/compound-web";
 
 import { Modal } from "../Modal";
@@ -34,9 +35,13 @@ import { useBehavior } from "../useBehavior";
 import { Config } from "../config/Config";
 import {
   ShareAudioSources,
+  useShareAudioSupport,
   useShareDevices,
   useShareSinks,
 } from "./ShareAudioSources";
+import { effectiveShareAudioMode } from "../state/shareAudioLive";
+import { type LiveShareControls, liveShare$ } from "../state/liveShare";
+import { SHARE_ROTATIONS, type ShareRotation } from "../state/shareRotation";
 import {
   availableSourceIds,
   effectiveFramerate,
@@ -107,8 +112,9 @@ const Summary: FC = () => {
   const sinks = useShareSinks();
   const { shareInputs, audioInputs } = useShareDevices();
   const mix = shareAudioMix(choice, storedMix);
+  const support = useShareAudioSupport();
   const audio = shareAudioSummary(
-    shareAudioMode(choice),
+    effectiveShareAudioMode(shareAudioMode(choice), support),
     mix,
     availableSourceIds(
       shareSourceGroups({
@@ -412,18 +418,106 @@ export const ScreenShareDialog: FC<Props> = ({ open, onDismiss, onShare }) => {
   );
 };
 
+/** What the share that is on shows, in a few words; undefined where the host cannot say. */
+function sharedSourceLabel(
+  live: LiveShareControls,
+  t: TFunction,
+): string | undefined {
+  const source = live.source;
+  if (source === undefined) return undefined;
+  const name =
+    source.monitor?.name ??
+    source.display?.label ??
+    (source.name !== "" ? source.name : undefined);
+  if (source.kind === "window")
+    return name === undefined
+      ? t("screen_share_options.source_window")
+      : t("screen_share_options.source_window_named", { name });
+  if (source.kind === "screen" || source.monitor !== undefined)
+    return name === undefined
+      ? t("screen_share_options.source_screen")
+      : t("screen_share_options.source_screen_named", { name });
+  return undefined;
+}
+
+const ROTATION_CHOICES: (ShareRotation | "auto")[] = [
+  "auto",
+  ...SHARE_ROTATIONS,
+];
+
+/** The turn of a shared screen whose picture reaches the others sideways. */
+const RotationControl: FC<{ live: LiveShareControls }> = ({ live }) => {
+  const { t } = useTranslation();
+  const labelId = useId();
+  const hintId = useId();
+  const selected = live.chosen ? live.rotation : "auto";
+  const detected = live.detected;
+  const hint =
+    live.error === "rotate"
+      ? t("screen_share_options.rotate_failed")
+      : live.chosen
+        ? t("screen_share_options.rotate_chosen_hint")
+        : detected !== undefined && detected.rotation !== 0
+          ? t("screen_share_options.rotate_detected_hint", {
+              degrees: detected.rotation,
+            })
+          : detected !== undefined
+            ? t("screen_share_options.rotate_upright_hint")
+            : t("screen_share_options.rotate_unknown_hint");
+  return (
+    <div className={styles.field}>
+      <span id={labelId} className={styles.fieldLabel}>
+        {t("screen_share_options.rotate")}
+      </span>
+      <div
+        className={styles.segments}
+        role="radiogroup"
+        aria-labelledby={labelId}
+        aria-describedby={hintId}
+        data-testid="share_rotation"
+      >
+        {ROTATION_CHOICES.map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={selected === value}
+            onClick={() => live.setRotation(value)}
+            data-testid={`share_rotation_${value}`}
+          >
+            {value === "auto"
+              ? t("screen_share_options.rotate_auto", {
+                  degrees: detected?.rotation ?? 0,
+                })
+              : t("screen_share_options.rotate_degrees", { degrees: value })}
+          </button>
+        ))}
+      </div>
+      <p
+        id={hintId}
+        className={styles.hint}
+        data-warning={live.error === "rotate"}
+      >
+        {hint}
+      </p>
+    </div>
+  );
+};
+
 /**
- * The sources of the audio of the share that is on, to add to, take from and
- * balance while it runs.
+ * The share that is on, to change while it runs: another window or screen
+ * in its place (the viewers keep watching), a screen's turn, and its audio.
  */
-export const ShareAudioDialog: FC<Pick<Props, "open" | "onDismiss">> = ({
+export const EditStreamDialog: FC<Pick<Props, "open" | "onDismiss">> = ({
   open,
   onDismiss,
 }) => {
   const { t } = useTranslation();
+  const live = useBehavior(liveShare$);
+  const sourceLabel = live ? sharedSourceLabel(live, t) : undefined;
   return (
     <Modal
-      title={t("screen_share_options.audio_live_title")}
+      title={t("screen_share_options.edit_title")}
       open={open}
       onDismiss={onDismiss}
       className={styles.audioDialog}
@@ -431,7 +525,42 @@ export const ShareAudioDialog: FC<Pick<Props, "open" | "onDismiss">> = ({
     >
       <div className={styles.content} data-testid="share_audio_live">
         <div className={styles.single}>
-          <ShareAudioSources live={true} />
+          <div className={styles.column}>
+            {live && (
+              <section className={styles.section} data-testid="share_source">
+                <h3>{t("screen_share_options.source")}</h3>
+                <div className={styles.sourceRow}>
+                  <span className={styles.sourceName}>
+                    {sourceLabel ?? t("screen_share_options.source_unknown")}
+                  </span>
+                  <Button
+                    kind="secondary"
+                    size="md"
+                    disabled={live.changing}
+                    onClick={live.changeSource}
+                    data-testid="share_change_source"
+                  >
+                    {live.changing
+                      ? t("screen_share_options.change_source_busy")
+                      : t("screen_share_options.change_source")}
+                  </Button>
+                </div>
+                <p
+                  className={styles.hint}
+                  data-warning={live.error === "change"}
+                >
+                  {live.error === "change"
+                    ? t("screen_share_options.change_source_failed")
+                    : t("screen_share_options.change_source_hint")}
+                </p>
+                {live.canRotate && <RotationControl live={live} />}
+              </section>
+            )}
+            <section className={styles.section}>
+              <h3>{t("screen_share_options.audio")}</h3>
+              <ShareAudioSources live={true} />
+            </section>
+          </div>
         </div>
         <div className={styles.footer}>
           <span />

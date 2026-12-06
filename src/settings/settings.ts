@@ -295,6 +295,15 @@ export const screenShareAudioMix = new Setting<ShareAudioMixSource[]>(
   [],
 );
 
+/**
+ * The turn the user chose for a shared screen's picture, by screen (see
+ * `shareRotationKey`): for screens whose frames come sideways.
+ */
+export const screenShareRotations = new Setting<Record<string, number>>(
+  "intercom-screen-share-rotations",
+  {},
+);
+
 /** In Mbps; 0 leaves the bitrate to the preset. */
 export const screenShareCustomBitrate = new Setting<number>(
   "intercom-screen-share-custom-bitrate",

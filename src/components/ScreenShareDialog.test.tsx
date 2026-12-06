@@ -11,7 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@vector-im/compound-web";
 import { type ReactNode } from "react";
 
-import { ScreenShareDialog, ShareAudioDialog } from "./ScreenShareDialog";
+import { EditStreamDialog, ScreenShareDialog } from "./ScreenShareDialog";
 import {
   HostBridgeProvider,
   nullHostBridge,
@@ -26,6 +26,11 @@ import {
   screenSharePreset,
 } from "../settings/settings";
 import { shareAudioMixStatus$ } from "../state/shareAudioMixer";
+import {
+  liveShareAudio$,
+  shareCaptureCapabilities$,
+} from "../state/shareAudioLive";
+import { type LiveShareControls, liveShare$ } from "../state/liveShare";
 import { setServerShareBudget } from "../state/egressBudget";
 import { MediaDevicesContext } from "../MediaDevicesContext";
 import { mockMediaDevices } from "../utils/test";
@@ -93,7 +98,7 @@ function renderDialog(
     </TooltipProvider>
   );
   if (props.live) {
-    render(wrap(<ShareAudioDialog open={true} onDismiss={vi.fn()} />));
+    render(wrap(<EditStreamDialog open={true} onDismiss={vi.fn()} />));
     return;
   }
   render(
@@ -359,13 +364,15 @@ describe("the sources of the share that is on", () => {
     screenShareAudioSource.setValue("system");
     screenShareAudioMix.setValue([]);
     shareAudioMixStatus$.next({});
+    liveShareAudio$.next(null);
+    shareCaptureCapabilities$.next(undefined);
   });
 
-  it("can be added to, taken from and balanced, but not switched to the picker's audio", async () => {
+  it("can be added to, taken from and balanced", async () => {
+    liveShareAudio$.next("mix");
     const user = userEvent.setup();
     renderDialog(host(), { live: true });
     await screen.findByTestId("screenshare_audio_group_outputs");
-    expect(screen.getByRole("radio", { name: "System audio" })).toBeDisabled();
     await user.click(screen.getByRole("checkbox", { name: /^Virtual Music/ }));
     await user.click(screen.getByRole("checkbox", { name: "Microphone" }));
     expect(screenShareAudioMix.getValue()).toEqual([
@@ -373,24 +380,173 @@ describe("the sources of the share that is on", () => {
     ]);
   });
 
-  it("says so when a source could not be opened", async () => {
-    shareAudioMixStatus$.next({ mic: "failed" });
+  it("says in one sentence why the system's sound needs a new share where the host cannot capture it again", () => {
+    liveShareAudio$.next("mix");
     renderDialog(host(), { live: true });
-    expect(await screen.findByText(/could not be opened/)).toHaveAttribute(
+    const system = screen.getByRole("radio", { name: "System audio" });
+    expect(system).toBeDisabled();
+    const note = screen.getByTestId("screenshare_audio_new_share");
+    expect(note).toHaveTextContent(/stop sharing and share again/);
+    expect(system).toHaveAttribute("aria-describedby", note.id);
+  });
+
+  it("switches to the system's sound on Windows, where the host captures it again", async () => {
+    liveShareAudio$.next("none");
+    shareCaptureCapabilities$.next({
+      platform: "windows",
+      systemAudio: "live",
+      appAudio: false,
+    });
+    screenShareAudioSource.setValue("none");
+    const user = userEvent.setup();
+    renderDialog(undefined, { live: true });
+    const system = screen.getByRole("radio", { name: "System audio" });
+    expect(system).toBeEnabled();
+    expect(screen.queryByTestId("screenshare_audio_new_share")).toBeNull();
+    await user.click(system);
+    expect(screenShareAudioSource.getValue()).toBe("system");
+    expect(screen.getByTestId("screenshare_audio_hint")).toHaveTextContent(
+      /turned off and on again while you share/,
+    );
+  });
+
+  it("says that only input devices can be chosen on Windows", async () => {
+    liveShareAudio$.next("picker");
+    shareCaptureCapabilities$.next({
+      platform: "windows",
+      systemAudio: "live",
+      appAudio: false,
+    });
+    screenShareAudioSource.setValue("system");
+    const user = userEvent.setup();
+    renderDialog(undefined, { live: true });
+    await user.click(screen.getByRole("radio", { name: "Chosen sources" }));
+    expect(screen.getByTestId("screenshare_audio_hint")).toHaveTextContent(
+      /Single apps cannot be picked on this system/,
+    );
+    expect(screen.queryByTestId("screenshare_audio_group_outputs")).toBeNull();
+  });
+
+  it("does not offer the system's sound on the Linux desktop, whose picker gives none", () => {
+    liveShareAudio$.next("mix");
+    shareCaptureCapabilities$.next({
+      platform: "linux",
+      systemAudio: "none",
+      appAudio: true,
+    });
+    renderDialog(host(), { live: true });
+    expect(screen.queryByRole("radio", { name: "System audio" })).toBeNull();
+    expect(screen.queryByTestId("screenshare_audio_new_share")).toBeNull();
+  });
+
+  it("can take the picker's sound away from a share that has it", async () => {
+    liveShareAudio$.next("picker");
+    screenShareAudioSource.setValue("system");
+    const user = userEvent.setup();
+    renderDialog(host(), { live: true });
+    expect(
+      screen.getByText(/takes it away until you share again/),
+    ).toBeVisible();
+    expect(screen.queryByTestId("screenshare_audio_sources")).toBeNull();
+    const none = screen.getByRole("radio", { name: "No audio" });
+    expect(none).toBeEnabled();
+    await user.click(none);
+    expect(screenShareAudioSource.getValue()).toBe("none");
+  });
+});
+
+describe("the Edit stream dialog", () => {
+  const controls = (
+    state: Partial<LiveShareControls> = {},
+  ): LiveShareControls => ({
+    source: {
+      kind: "screen",
+      name: "Screen 2",
+      display: {
+        id: "2",
+        label: "Side",
+        rotation: 90,
+        width: 1200,
+        height: 1920,
+      },
+      displays: [],
+    },
+    canRotate: true,
+    rotation: 270,
+    detected: { rotation: 270, via: "display" },
+    chosen: false,
+    changing: false,
+    error: null,
+    changeSource: vi.fn(),
+    setRotation: vi.fn(),
+    ...state,
+  });
+  beforeEach(() => liveShareAudio$.next("mix"));
+  afterEach(() => {
+    liveShare$.next(null);
+    liveShareAudio$.next(null);
+  });
+
+  it("says what is shared and offers another window or screen in its place", async () => {
+    const live = controls();
+    liveShare$.next(live);
+    const user = userEvent.setup();
+    renderDialog(host(), { live: true });
+    expect(screen.getByRole("heading", { name: "Edit stream" })).toBeVisible();
+    expect(screen.getByTestId("share_source")).toHaveTextContent(
+      "Screen: Side",
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Change window or screen" }),
+    );
+    expect(live.changeSource).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits while the picker is open, and says so where the new source failed", () => {
+    liveShare$.next(controls({ changing: true, error: "change" }));
+    renderDialog(host(), { live: true });
+    expect(screen.getByRole("button", { name: "Choosing…" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByText(/stream goes on as it was/)).toHaveAttribute(
       "data-warning",
       "true",
     );
   });
 
-  it("is fixed for a share that takes its sound from the picker", () => {
-    screenShareAudioSource.setValue("system");
+  it("offers to turn a screen, with what was found out as auto", async () => {
+    const live = controls();
+    liveShare$.next(live);
+    const user = userEvent.setup();
     renderDialog(host(), { live: true });
-    expect(screen.getByRole("radio", { name: "No audio" })).toBeDisabled();
-    expect(
-      screen.getByRole("radio", { name: "Chosen sources" }),
-    ).toBeDisabled();
-    expect(screen.getByText(/only be changed by sharing again/)).toBeVisible();
-    expect(screen.queryByTestId("screenshare_audio_sources")).toBeNull();
+    expect(screen.getByRole("radio", { name: "Auto (270°)" })).toBeChecked();
+    expect(screen.getByText(/turned 270° for the viewers/)).toBeVisible();
+    await user.click(screen.getByRole("radio", { name: "90°" }));
+    expect(live.setRotation).toHaveBeenCalledWith(90);
+  });
+
+  it("shows the user's own turn as chosen", () => {
+    liveShare$.next(controls({ chosen: true, rotation: 90 }));
+    renderDialog(host(), { live: true });
+    expect(screen.getByRole("radio", { name: "90°" })).toBeChecked();
+    expect(screen.getByText(/remembered for this screen/)).toBeVisible();
+  });
+
+  it("offers no turn for a window", () => {
+    liveShare$.next(
+      controls({
+        source: { kind: "window", name: "Notes", displays: [] },
+        canRotate: false,
+        rotation: 0,
+        detected: { rotation: 0, via: "display" },
+      }),
+    );
+    renderDialog(host(), { live: true });
+    expect(screen.getByTestId("share_source")).toHaveTextContent(
+      "Window: Notes",
+    );
+    expect(screen.queryByTestId("share_rotation")).toBeNull();
   });
 });
 

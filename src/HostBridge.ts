@@ -24,6 +24,11 @@ import {
   parseHostVoiceState,
 } from "./state/callActions";
 import { type HostCallState } from "./state/hostCallState";
+import {
+  createWidgetShareCapture,
+  SHARE_CAPTURE_ACTION,
+  type ShareCaptureHost,
+} from "./shareCaptureHost";
 import { type HostConnStats } from "./diagnostics/connStats";
 import { type HostSounds, parseHostSounds } from "./state/callEventSounds";
 import {
@@ -185,6 +190,12 @@ export interface HostBridge {
    * does not know the request answers `listSinks` with `supported: false`.
    */
   shareAudio?: ShareAudioHost;
+  /**
+   * What the host's capture can do beyond the browser's picker: the system's
+   * sound for a share that is on, and which screen is shared (Lattice's
+   * desktop app). Absent where there is no host to ask.
+   */
+  shareCapture?: ShareCaptureHost;
   /**
    * The host's whole window for the call's dialogs, on hosts that keep the
    * call in a part of it (InterCom). Absent where there is no host to ask; a
@@ -457,6 +468,9 @@ export function createWidgetHostBridge(widget: WidgetHelpers): HostBridge {
     },
     shareAudio: createWidgetShareAudio(async (data) =>
       widget.api.transport.send(SHARE_AUDIO_ACTION, data),
+    ),
+    shareCapture: createWidgetShareCapture(async (data) =>
+      widget.api.transport.send(SHARE_CAPTURE_ACTION, data),
     ),
     overlay: createWidgetOverlay(
       async (data) => widget.api.transport.send(OVERLAY_ACTION, data),

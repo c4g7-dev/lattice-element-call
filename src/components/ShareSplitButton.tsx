@@ -51,7 +51,7 @@ export const ShareSplitButton: FC<Props> = ({
   );
   if (onSettings === undefined) return button;
   const label = sharing
-    ? t("screen_share_options.audio_live_button")
+    ? t("screen_share_options.edit_button")
     : t("screen_share_options.settings_button");
   return (
     <div className={classNames(styles.container, className)}>

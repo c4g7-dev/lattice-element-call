@@ -234,3 +234,76 @@ the call's dialogs its whole window that is the window, elsewhere the call. */
   gap: var(--cpd-space-3x);
   margin-inline-start: auto;
 }
+
+/* The dialog of the share that is on: what is shared, its turn, its audio */
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cpd-space-2x);
+  min-inline-size: 0;
+}
+
+.section h3 {
+  margin: 0;
+  font: var(--cpd-font-body-sm-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cpd-color-text-secondary);
+}
+
+.sourceRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cpd-space-2x) var(--cpd-space-3x);
+}
+
+.sourceName {
+  flex: 1 1 160px;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--cpd-font-body-md-medium);
+  color: var(--cpd-color-text-primary);
+}
+
+.fieldLabel {
+  font: var(--cpd-font-body-sm-medium);
+  color: var(--cpd-color-text-secondary);
+}
+
+.segments {
+  display: flex;
+  padding: 3px;
+  gap: 3px;
+  background: var(--cpd-color-bg-subtle-secondary);
+  border: 1px solid var(--cpd-color-border-disabled);
+  border-radius: 10px;
+}
+
+.segments button {
+  appearance: none;
+  flex: 1 1 0;
+  min-inline-size: 0;
+  padding: var(--cpd-space-2x);
+  font: var(--cpd-font-body-sm-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--cpd-color-text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.segments button[aria-checked="true"] {
+  color: var(--cpd-color-text-primary);
+  background: var(--cpd-color-bg-subtle-primary);
+  box-shadow: inset 0 0 0 1px var(--intercom-accent, #6875f5);
+}
+
+.segments button:focus-visible {
+  outline: 2px solid var(--cpd-color-border-focused);
+  outline-offset: 1px;
+}

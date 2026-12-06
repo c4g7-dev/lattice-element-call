@@ -102,6 +102,14 @@ import { type HostParticipantState, hostParticipants$ } from "../hostCallState";
 import { type SoundRoster, soundRoster } from "../callEventSounds";
 import { shareAudioMix, shareAudioMode } from "../shareAudioSink";
 import { createShareAudioMix, mixSourceKinds } from "../shareAudioMixer";
+import { createLiveShare, createLiveShareAudio } from "../liveShare";
+import {
+  defaultShareAudioSupport,
+  effectiveShareAudioMode,
+  type ShareAudioSupport,
+  shareCaptureCapabilities$,
+} from "../shareAudioLive";
+import { sharePlatform } from "../quickShare";
 import { type MuteStates } from "../MuteStates";
 import {
   recordCallDiagnostics,
@@ -1671,6 +1679,22 @@ export function createCallViewModel$(
 
   const screenShareError$ = new BehaviorSubject<Error | null>(null);
 
+  // What the share's audio can be with this host (Lattice's desktop app
+  // says; elsewhere what a browser's picker gives)
+  const shareAudioSupport$ = new BehaviorSubject<ShareAudioSupport>(
+    defaultShareAudioSupport(sharePlatform(navigator.userAgent)),
+  );
+  hostBridge.shareCapture
+    ?.capabilities()
+    .then((caps) => {
+      shareCaptureCapabilities$.next(caps);
+      if (caps !== undefined) shareAudioSupport$.next(caps);
+    })
+    .catch(() => undefined);
+  scope.onEnd(() => shareCaptureCapabilities$.next(undefined));
+  // Told when the share shows another source, which is encoded anew
+  const shareSourceChanged$ = new Subject<void>();
+
   // How the share that is on was asked to be encoded, for the budget below
   let screenShareSettings: VideoCaptureSettings | undefined;
   let screenShareAudioAsked = false;
@@ -1696,7 +1720,13 @@ export function createCallViewModel$(
       customBitrateMbps: choices.customBitrate,
       customFramerate: choices.customFramerate,
       // Which kind of source, never which device: its id says nothing useful
-      audio: mix !== undefined ? "mix" : shareAudioMode(choices.audio),
+      audio:
+        mix !== undefined
+          ? "mix"
+          : effectiveShareAudioMode(
+              shareAudioMode(choices.audio),
+              shareAudioSupport$.value,
+            ),
       audioSources: mixSourceKinds(
         shareAudioMix(choices.audio, screenShareAudioMix.getValue()),
       ),
@@ -1743,7 +1773,11 @@ export function createCallViewModel$(
     distinctUntilChanged(),
   );
   if (budget !== undefined)
-    combineLatest([screenShare$, viewers$])
+    combineLatest([
+      screenShare$,
+      viewers$,
+      shareSourceChanged$.pipe(startWith(undefined)),
+    ])
       .pipe(scope.bind())
       .subscribe(([track, viewers]) => {
         const settings = screenShareSettings;
@@ -1834,6 +1868,28 @@ export function createCallViewModel$(
     if (was && !is) endShareAudioMix();
   });
   scope.onEnd(endShareAudioMix);
+  // InterCom: the audio of the share that is on switches between none, the
+  // system's and the mix; the share shows another source on request, and a
+  // screen whose frames come sideways is turned
+  createLiveShareAudio(scope, {
+    sharing$: sharingScreen$,
+    support$: shareAudioSupport$,
+    host: hostBridge.shareCapture,
+    setAudio: async (audio) => rtcParticipation.setScreenShareAudio(audio),
+    startMix: () => startShareAudioMix(false),
+    endMix: endShareAudioMix,
+  });
+  createLiveShare(scope, {
+    screenShare$,
+    host: hostBridge.shareCapture,
+    changeSource: async () =>
+      rtcParticipation.changeScreenShareSource({
+        source: "screenShare",
+        audio: false,
+        capture: screenShareSettings,
+      }),
+    sourceChanged: shareSourceChanged$,
+  });
 
   /**
    * Callback to toggle screen sharing. If null, screen sharing is not possible:
@@ -1847,7 +1903,13 @@ export function createCallViewModel$(
           if (track !== undefined) diag("screen_share_stop", { by: "user" });
           (track === undefined
             ? rtcParticipation
-                .publish(startingScreenShare(startShareAudioMix()))
+                .publish(
+                  startingScreenShare(
+                    startShareAudioMix(
+                      shareAudioSupport$.value.systemAudio !== "none",
+                    ),
+                  ),
+                )
                 .then((started) =>
                   diag("screen_share_published", {
                     sid: started.id,

@@ -9,7 +9,7 @@ import { expect, fn, userEvent, within } from "storybook/test";
 import { type ReactNode, useEffect } from "react";
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { ScreenShareDialog, ShareAudioDialog } from "./ScreenShareDialog";
+import { EditStreamDialog, ScreenShareDialog } from "./ScreenShareDialog";
 import {
   HostBridgeProvider,
   nullHostBridge,
@@ -100,7 +100,7 @@ function Wrapper({
         }}
       >
         {live ? (
-          <ShareAudioDialog open onDismiss={onDismiss} />
+          <EditStreamDialog open onDismiss={onDismiss} />
         ) : (
           <ScreenShareDialog open onDismiss={onDismiss} onShare={onShare} />
         )}

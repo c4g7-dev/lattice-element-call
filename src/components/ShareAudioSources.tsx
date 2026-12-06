@@ -39,13 +39,22 @@ import {
   searchShareSources,
   selectAllShareSources,
   selectNoShareSources,
-  shareAudioModes,
   type ShareSourceGroupId,
   shareSourceCounts,
   shareSourceGroups,
   toggleShareSource,
 } from "../state/shareDialogModel";
 import { sharePlatform } from "../state/quickShare";
+import {
+  effectiveShareAudioMode,
+  liveShareAudio$,
+  liveShareAudioError$,
+  liveShareAudioModeState,
+  offeredShareAudioModes,
+  type ShareAudioSupport,
+  shareAudioSupport,
+  shareCaptureCapabilities$,
+} from "../state/shareAudioLive";
 import styles from "./ShareAudioSources.module.css";
 
 interface Props {
@@ -91,6 +100,15 @@ export function useShareSinks(): ShareSink[] | null {
   return sinks;
 }
 
+/** What a share's audio can be here: what the host said, else the browser's. */
+export function useShareAudioSupport(): ShareAudioSupport {
+  const caps = useBehavior(shareCaptureCapabilities$);
+  return useMemo(
+    () => shareAudioSupport(sharePlatform(navigator.userAgent), caps),
+    [caps],
+  );
+}
+
 /** The capture devices a share's audio can come from, under their names. */
 export function useShareDevices(): {
   shareInputs: NamedDevice[];
@@ -125,14 +143,20 @@ export function useShareDevices(): {
 export const ShareAudioSources: FC<Props> = ({ live }) => {
   const { t } = useTranslation();
   const searchId = useId();
+  const noteId = useId();
   const [choice, setChoice] = useSetting(screenShareAudioSource);
   const [storedMix, setStoredMix] = useSetting(screenShareAudioMix);
   const status = useBehavior(shareAudioMixStatus$);
+  const support = useShareAudioSupport();
+  // What the share that is on sends; null while nothing is shared
+  const now = useBehavior(liveShareAudio$);
+  const liveFailure = useBehavior(liveShareAudioError$);
   const sinks = useShareSinks();
   const { shareInputs, audioInputs } = useShareDevices();
   const [query, setQuery] = useState("");
 
-  const mode = shareAudioMode(choice);
+  // A choice the system cannot give (the system's sound on Linux) is no sound
+  const mode = effectiveShareAudioMode(shareAudioMode(choice), support);
   // What an older version stored as the one device is a mix of one. The mix
   // is kept while the mode is another, to come back to
   const legacy = mode === "mix" && choice !== "mix";
@@ -186,17 +210,34 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
         sink.ownPlayback && mix.some((s) => s.id === sinkChoice(sink.name)),
     );
   const failed = live && mix.some((s) => status[s.id] === "failed");
+  const systemFailed = live && liveFailure === "system";
   const hint = echo
     ? t("screen_share_options.audio_sink_echo_warning")
-    : failed
-      ? t("screen_share_options.audio_source_failed")
-      : mode === "system"
-        ? live
-          ? t("screen_share_options.audio_system_live_hint")
-          : t("screen_share_options.audio_system_hint")
-        : mode === "mix"
-          ? t("screen_share_options.audio_mix_hint")
-          : t("screen_share_options.audio_none_hint");
+    : systemFailed
+      ? t("screen_share_options.audio_system_failed")
+      : failed
+        ? t("screen_share_options.audio_source_failed")
+        : mode === "system"
+          ? live
+            ? support.systemAudio === "live"
+              ? t("screen_share_options.audio_system_live_switchable_hint")
+              : t("screen_share_options.audio_system_live_hint")
+            : t("screen_share_options.audio_system_hint")
+          : mode === "mix"
+            ? support.appAudio
+              ? t("screen_share_options.audio_mix_hint")
+              : t("screen_share_options.audio_mix_inputs_hint")
+            : t("screen_share_options.audio_none_hint");
+  const offered = offeredShareAudioModes(support);
+  // The system's sound that only a new share brings: said in one sentence,
+  // beside the option that cannot be taken now
+  const needsNewShare = (value: ShareAudioMode): boolean =>
+    live &&
+    now !== null &&
+    liveShareAudioModeState(value, now, support) === "new-share";
+  const newShareNote = offered.some(needsNewShare)
+    ? t("screen_share_options.audio_system_new_share")
+    : undefined;
 
   const modeLabels: Record<ShareAudioMode, string> = {
     none: t("screen_share_options.audio_none"),
@@ -209,10 +250,6 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
     inputs: t("screen_share_options.audio_inputs"),
     gone: t("screen_share_options.audio_gone"),
   };
-  // The picker's audio belongs to the capture: it cannot be added to or
-  // taken from a share that is on
-  const modeDisabled = (value: ShareAudioMode): boolean =>
-    live && (mode === "system" ? value !== "system" : value === "system");
 
   return (
     <div className={styles.shareAudio} data-testid="screenshare_audio">
@@ -223,13 +260,14 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
         data-testid="screenshare_audio_source"
         data-value={mode}
       >
-        {shareAudioModes(sharePlatform(navigator.userAgent)).map((value) => (
+        {offered.map((value) => (
           <button
             key={value}
             type="button"
             role="radio"
             aria-checked={mode === value}
-            disabled={modeDisabled(value)}
+            disabled={needsNewShare(value)}
+            aria-describedby={needsNewShare(value) ? noteId : undefined}
             onClick={() => setMode(value)}
             data-testid={`screenshare_audio_mode_${value}`}
           >
@@ -239,11 +277,20 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
       </div>
       <p
         className={styles.hint}
-        data-warning={echo || failed}
+        data-warning={echo || failed || systemFailed}
         data-testid="screenshare_audio_hint"
       >
         {hint}
       </p>
+      {newShareNote && (
+        <p
+          id={noteId}
+          className={styles.hint}
+          data-testid="screenshare_audio_new_share"
+        >
+          {newShareNote}
+        </p>
+      )}
       {mode === "mix" && (
         <div className={styles.sources} data-testid="screenshare_audio_sources">
           <div className={styles.toolbar}>

@@ -26,7 +26,7 @@ import { type LayoutSwitchViewModel } from "../state/LayoutSwitchViewModel";
 import { LayoutSwitch } from "../room/LayoutSwitch";
 import { type MediaMenuViewModel } from "./MediaMenuViewModel";
 import { MediaMenuButton } from "./MediaMenuButton";
-import { ScreenShareDialog, ShareAudioDialog } from "./ScreenShareDialog";
+import { EditStreamDialog, ScreenShareDialog } from "./ScreenShareDialog";
 import { ShareSplitButton } from "./ShareSplitButton";
 import { useShareControls } from "./useShareControls";
 import { setShareDialog, shareDialog$ } from "../state/quickShare";
@@ -268,7 +268,7 @@ export const CallFooter: FC<FooterProps> = ({
         <LayoutSwitch vm={layoutSwitchVm} className={styles.layout} />
       )}
       {shareDialogWanted && showShareDialog && shareDialog === "audio" && (
-        <ShareAudioDialog open onDismiss={() => setShareDialog(null)} />
+        <EditStreamDialog open onDismiss={() => setShareDialog(null)} />
       )}
       {toggleScreenSharing !== undefined &&
         shareDialogWanted &&
