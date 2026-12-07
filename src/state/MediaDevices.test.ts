@@ -156,13 +156,16 @@ describe("MediaDevices selection", () => {
       device("mic1", "Microphone 1"),
       device("s1", "InterCom-Share-Music"),
       device("s2", "InterCom-Screen-Audio"),
-      device("s3", "InterCom share: Virtual Games"),
+      device("s3", "Lattice share: Virtual Games"),
+      // Made by a desktop app up to 1.12.36-lattice.21
+      device("s4", "InterCom share: Virtual Music"),
     ]);
     expect([...devices.audioInput.available$.value.keys()]).toEqual(["mic1"]);
     expect([...devices.shareAudioSources$.value]).toEqual([
       ["s1", { type: "name", name: "InterCom-Share-Music" }],
       ["s2", { type: "name", name: "InterCom-Screen-Audio" }],
-      ["s3", { type: "name", name: "InterCom share: Virtual Games" }],
+      ["s3", { type: "name", name: "Lattice share: Virtual Games" }],
+      ["s4", { type: "name", name: "InterCom share: Virtual Music" }],
     ]);
 
     // One of them remembered as the microphone is not selected as it

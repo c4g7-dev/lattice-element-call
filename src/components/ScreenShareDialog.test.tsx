@@ -78,7 +78,7 @@ function host(supported = true): ShareAudioHost {
     prepareShareSource: vi
       .fn()
       .mockImplementation(async (sink: string) =>
-        Promise.resolve({ description: `InterCom share: ${sink}` }),
+        Promise.resolve({ description: `Lattice share: ${sink}` }),
       ),
     releaseShareSource: vi.fn().mockResolvedValue(undefined),
   };

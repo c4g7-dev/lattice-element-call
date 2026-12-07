@@ -30,7 +30,7 @@ const device = (
   deviceId,
 });
 
-function host(description = "InterCom share: Virtual Music"): ShareAudioHost {
+function host(description = "Lattice share: Virtual Music"): ShareAudioHost {
   return {
     listSinks: vi.fn(),
     prepareShareSource: vi.fn().mockResolvedValue({ description }),
@@ -61,20 +61,20 @@ describe("the sink choice", () => {
 describe("findDeviceByDescription", () => {
   const devices = [
     device("Default - Mic", "default"),
-    device("InterCom share: Virtual Music", "out", "audiooutput"),
-    device("InterCom share: Virtual Music Two", "d2"),
-    device("InterCom share: Virtual Music", "d1"),
+    device("Lattice share: Virtual Music", "out", "audiooutput"),
+    device("Lattice share: Virtual Music Two", "d2"),
+    device("Lattice share: Virtual Music", "d1"),
   ];
   it("finds the audio input of that exact name first", () => {
     expect(
-      findDeviceByDescription(devices, "InterCom share: Virtual Music"),
+      findDeviceByDescription(devices, "Lattice share: Virtual Music"),
     ).toBe("d1");
   });
   it("accepts a name the browser added to", () => {
     expect(
       findDeviceByDescription(
-        [device("InterCom share: Virtual Music (Virtual)", "d3")],
-        "InterCom share: Virtual Music",
+        [device("Lattice share: Virtual Music (Virtual)", "d3")],
+        "Lattice share: Virtual Music",
       ),
     ).toBe("d3");
   });
@@ -92,7 +92,7 @@ describe("prepareSinkDevice", () => {
       .mockResolvedValueOnce([device("Mic", "m")])
       .mockResolvedValue([
         device("Mic", "m"),
-        device("InterCom share: Virtual Music", "d1"),
+        device("Lattice share: Virtual Music", "d1"),
       ]);
     await expect(
       prepareSinkDevice(h, "virtual-music", { enumerate, intervalMs: 1 }),
@@ -129,10 +129,18 @@ describe("the share audio settings", () => {
     for (const label of [
       "InterCom-Share-Music",
       "InterCom-Screen-Audio",
+      "Lattice share: Virtual Music",
+      // As a desktop app up to 1.12.36-lattice.21 calls them
       "InterCom share: Virtual Music",
     ])
       expect(isShareSourceLabel(label)).toBe(true);
-    for (const label of ["Microphone", "Monitor of InterCom-Share", ""])
+    for (const label of [
+      "Microphone",
+      "Monitor of InterCom-Share",
+      "Monitor of Lattice share: Virtual Music",
+      "Lattice shared microphone",
+      "",
+    ])
       expect(isShareSourceLabel(label)).toBe(false);
   });
 

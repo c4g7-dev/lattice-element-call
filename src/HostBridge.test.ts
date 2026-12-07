@@ -366,13 +366,13 @@ describe("createWidgetShareAudio", () => {
   test("prepares a sink and passes a refusal on", async () => {
     const send = vi
       .fn()
-      .mockResolvedValueOnce({ description: "InterCom share: Virtual Music" })
+      .mockResolvedValueOnce({ description: "Lattice share: Virtual Music" })
       .mockResolvedValueOnce({})
       .mockRejectedValueOnce(new Error("No such sink"));
     const shareAudio = createWidgetShareAudio(send);
     await expect(
       shareAudio.prepareShareSource("virtual-music"),
-    ).resolves.toEqual({ description: "InterCom share: Virtual Music" });
+    ).resolves.toEqual({ description: "Lattice share: Virtual Music" });
     expect(send).toHaveBeenCalledWith({ op: "prepare", sink: "virtual-music" });
     await expect(shareAudio.prepareShareSource("x")).rejects.toThrow();
     await expect(shareAudio.prepareShareSource("y")).rejects.toThrow(

@@ -53,7 +53,7 @@ const sinks: ShareSink[] = [
 const shareAudio: ShareAudioHost = {
   listSinks: async () => Promise.resolve({ supported: true, sinks }),
   prepareShareSource: async (sink) =>
-    Promise.resolve({ description: `InterCom share: ${sink}` }),
+    Promise.resolve({ description: `Lattice share: ${sink}` }),
   releaseShareSource: async () => Promise.resolve(),
 };
 

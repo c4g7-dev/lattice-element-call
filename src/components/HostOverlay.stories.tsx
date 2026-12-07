@@ -71,7 +71,7 @@ const shareAudio: ShareAudioHost = {
       ],
     }),
   prepareShareSource: async (sink) =>
-    Promise.resolve({ description: `InterCom share: ${sink}` }),
+    Promise.resolve({ description: `Lattice share: ${sink}` }),
   releaseShareSource: async () => Promise.resolve(),
 };
 

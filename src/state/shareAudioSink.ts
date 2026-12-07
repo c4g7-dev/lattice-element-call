@@ -18,9 +18,12 @@ export const SINK_CHOICE_PREFIX = "sink:";
 /**
  * The audio inputs that exist to carry an output's sound into a share: the
  * ones the host makes and the ones a user set up by the same names. They are
- * offered as share audio and kept out of the microphone list.
+ * offered as share audio and kept out of the microphone list. The desktop
+ * app calls the ones it makes "Lattice share: …" since 1.12.36-lattice.22,
+ * and "InterCom share: …" before: a newer call can run in an older app.
  */
-const SHARE_SOURCE_LABEL = /^(InterCom-Share|InterCom-Screen|InterCom share: )/;
+const SHARE_SOURCE_LABEL =
+  /^(InterCom-Share|InterCom-Screen|Lattice share: |InterCom share: )/;
 
 export function isShareSourceLabel(label: string): boolean {
   return SHARE_SOURCE_LABEL.test(label);
