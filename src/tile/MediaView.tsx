@@ -228,7 +228,11 @@ export const MediaView: FC<Props> = ({
           src={mxcAvatarUrl}
           data-style={avatarStyle}
           className={styles.avatar}
-          style={{ display: video && videoEnabled ? "none" : "initial" }}
+          style={{
+            // A share's prompt shows the avatar itself, smaller, with its text
+            display:
+              (video && videoEnabled) || streamPrompt ? "none" : "initial",
+          }}
         />
         {video !== undefined && (
           // A live camera has no captions to offer

@@ -308,6 +308,7 @@ export function createWatching(
   };
 }
 
+/** "You" first, then by name, older apps among the others (spec, section 4). */
 function byYouThenName(a: NamedViewer, b: NamedViewer): number {
   if (a.you !== b.you) return a.you ? -1 : 1;
   return a.name.localeCompare(b.name);

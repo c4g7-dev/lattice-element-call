@@ -109,24 +109,18 @@ Please see LICENSE in the repository root for full details.
   flex-direction: column;
   align-items: center;
   gap: var(--cpd-space-3x);
-  padding: var(--cpd-space-4x) var(--cpd-space-5x);
-  box-sizing: border-box;
   text-align: center;
-  background: color-mix(
-    in srgb,
-    var(--cpd-color-bg-canvas-default) 82%,
-    transparent
-  );
-  border-radius: var(--intercom-radius-control, 12px);
-}
-
-.prompt[data-compact="true"] {
-  padding: var(--cpd-space-2x);
 }
 
 .title {
   color: var(--cpd-color-text-primary);
   overflow-wrap: anywhere;
+}
+
+/* The tile hides its buttons until pointed at: not these two */
+.viewers > .eye,
+.prompt > .watch {
+  opacity: 1;
 }
 
 @media (prefers-reduced-motion) {

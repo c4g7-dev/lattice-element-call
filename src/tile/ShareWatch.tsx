@@ -13,6 +13,7 @@ import classNames from "classnames";
 
 import styles from "./ShareWatch.module.css";
 import { type NamedViewer } from "../state/watching/watching";
+import { Avatar } from "../Avatar";
 
 interface ShareViewersProps {
   viewers: NamedViewer[];
@@ -85,11 +86,13 @@ export const ShareViewers: FC<ShareViewersProps> = ({
 };
 
 interface StreamPromptProps {
+  userId: string;
   displayName: string;
+  mxcAvatarUrl: string | undefined;
   onWatch: () => void;
   focusable: boolean;
-  /** A small tile has room for the button only. */
-  compact: boolean;
+  /** The tile's smaller side, which sizes the avatar; a small tile has room for the button only. */
+  size: number;
 }
 
 /**
@@ -97,12 +100,15 @@ interface StreamPromptProps {
  * that starts receiving it.
  */
 export const StreamPrompt: FC<StreamPromptProps> = ({
+  userId,
   displayName,
+  mxcAvatarUrl,
   onWatch,
   focusable,
-  compact,
+  size,
 }) => {
   const { t } = useTranslation();
+  const compact = size < 200;
   return (
     <div
       className={styles.prompt}
@@ -110,13 +116,22 @@ export const StreamPrompt: FC<StreamPromptProps> = ({
       data-testid="stream_prompt"
     >
       {!compact && (
-        <Text as="span" size="md" weight="semibold" className={styles.title}>
-          {t("watching.is_streaming", { name: displayName })}
-        </Text>
+        <>
+          <Avatar
+            id={userId}
+            name={displayName}
+            src={mxcAvatarUrl}
+            size={Math.round(Math.min(96, size * 0.22))}
+          />
+          <Text as="span" size="md" weight="semibold" className={styles.title}>
+            {t("watching.is_streaming", { name: displayName })}
+          </Text>
+        </>
       )}
       <Button
+        className={styles.watch}
         kind="primary"
-        size="md"
+        size={compact ? "md" : "lg"}
         Icon={VisibilityOnIcon}
         onClick={(e) => {
           e.stopPropagation();

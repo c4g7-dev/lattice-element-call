@@ -215,10 +215,12 @@ const SpotlightRemoteScreenShareItem: FC<
       streamPrompt={
         watched ? undefined : (
           <StreamPrompt
+            userId={props.userId}
             displayName={props.displayName}
+            mxcAvatarUrl={props.mxcAvatarUrl}
             onWatch={vm.watch}
             focusable={props.focusable}
-            compact={Math.min(props.targetWidth, props.targetHeight) < 160}
+            size={Math.min(props.targetWidth, props.targetHeight)}
           />
         )
       }
