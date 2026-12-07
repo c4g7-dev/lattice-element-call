@@ -37,8 +37,9 @@ this file gives the upstream look back and a rebase touches one line per rule. *
   --intercom-accent: #6875f5;
 }
 
-/* A near-black dark default, in step with the host's InterCom Dark: the call
-is the darkest surface, a tile one step above it, and the greys are neutral
+/* A near-black dark default, in step with the host's Lattice Dark and its three
+greys: the call sits on the host's base (#0e0e11), a tile is the raised step
+(#17171b) and what is chosen the step above (#212126); the greys are neutral
 rather than blue-tinted */
 .cpd-theme-dark,
 .cpd-theme-dark[class*="cpd-theme-"] {
@@ -56,17 +57,17 @@ rather than blue-tinted */
   --cpd-color-gray-1200: #c3c3cb;
   --cpd-color-gray-1300: #dcdce1;
   --cpd-color-gray-1400: #f0f0f3;
-  --cpd-color-bg-canvas-default: #0a0a0c;
+  --cpd-color-bg-canvas-default: #0e0e11;
   /* The resting background of menu items and secondary buttons is the
      canvas's in Compound. Left at Compound's blue-tinted dark, every device
      in a menu sat on a lighter band, and the space under a heading and
      between sections showed as dark bands between them. */
-  --cpd-color-bg-action-secondary-rest: #0a0a0c;
-  --cpd-color-bg-action-tertiary-rest: #0a0a0c;
-  --cpd-color-bg-subtle-secondary: #17171a;
-  --cpd-color-bg-subtle-primary: #1f1f24;
-  --video-tile-background: #1a1a1e;
-  --stopgap-background-85: rgba(10, 10, 12, 0.9);
+  --cpd-color-bg-action-secondary-rest: #0e0e11;
+  --cpd-color-bg-action-tertiary-rest: #0e0e11;
+  --cpd-color-bg-subtle-secondary: #17171b;
+  --cpd-color-bg-subtle-primary: #212126;
+  --video-tile-background: #17171b;
+  --stopgap-background-85: rgba(14, 14, 17, 0.9);
 }
 
 /* No decorative page gradient */
