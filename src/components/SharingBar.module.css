@@ -50,3 +50,16 @@ Please see LICENSE in the repository root for full details.
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Narrow: the number, its viewers and its buttons; what it shows is in the
+   Edit stream */
+@container element-call (max-width: 500px) {
+  .bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .source {
+    display: none;
+  }
+}

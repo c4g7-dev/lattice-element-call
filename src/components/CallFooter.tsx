@@ -274,6 +274,9 @@ export const CallFooter: FC<FooterProps> = ({
     </div>
   );
 
+  // Our shares while we send several: a row of the footer of its own, so
+  // that the call makes room for it as for the rest of the footer
+  const sharingBar = !hideControls && (ownShares?.length ?? 0) > 1;
   return (
     <div
       ref={ref}
@@ -281,6 +284,7 @@ export const CallFooter: FC<FooterProps> = ({
       className={classNames(className, styles.footer, {
         [styles.overlay]: asOverlay,
         [styles.hidden]: !showFooter,
+        [styles.withSharingBar]: sharingBar,
       })}
     >
       <div className={styles.settingsLogoContainer}>
@@ -296,7 +300,7 @@ export const CallFooter: FC<FooterProps> = ({
         {children}
         {(showLogo || debugTileLayout) && logoDebugContainer}
       </div>
-      {!hideControls && (ownShares?.length ?? 0) > 1 && (
+      {sharingBar && (
         <SharingBar
           shares={ownShares ?? []}
           onEdit={showModals ? editShare : undefined}
