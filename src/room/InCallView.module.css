@@ -48,21 +48,19 @@ spotlight tile is maximised and displaying video, apply a gradient background. *
 }
 
 .header.overlay {
-  /* Note that the header is still position: sticky in this case so that certain
-    tiles can move down out of the way of the header when visible. */
+  /* InterCom: over the call whether it shows or not, as the footer is: what
+    must not be covered keeps clear of its place, and it fades */
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
   opacity: 1;
-  transition: opacity 0.15s;
+  transition: opacity 0.18s ease-out;
 }
 
 .header.overlay.hidden {
   display: flex;
   opacity: 0;
   pointer-events: none;
-  /* Switch to position: absolute so the header takes up no space in the layout
-    when hidden. */
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline: 0;
 }
 
 .header.overlay:has(:focus-visible) {

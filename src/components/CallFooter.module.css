@@ -26,21 +26,38 @@ Please see LICENSE in the repository root for full details.
 }
 
 .footer.overlay {
-  /* Note that the footer is still position: sticky in this case so that certain
-    tiles can move up out of the way of the footer when visible. */
+  /* InterCom: over the call whether it shows or not, so that nothing moves
+    when it comes and goes. Instead of moving out of its way, what must not be
+    covered keeps clear of it all the time (InCallView's controls clearance).
+    It fades, over a scrim that keeps it readable over any video. */
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline: 0;
+  padding-inline: max(
+      calc(env(safe-area-inset-left) + var(--cpd-space-6x)),
+      var(--call-view-controls-inset-inline, 0px)
+    )
+    max(
+      calc(env(safe-area-inset-right) + var(--cpd-space-6x)),
+      var(--call-view-controls-inset-inline, 0px)
+    );
+  /* What the controls take of the call's height is kept clear of names and
+    small tiles, so it is no more than they need */
+  padding-block: var(--cpd-space-4x)
+    calc(env(safe-area-inset-bottom) + var(--cpd-space-4x));
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--cpd-color-bg-canvas-default) 70%, transparent) 100%
+  );
   opacity: 1;
-  transition: opacity 0.15s;
+  transition: opacity 0.18s ease-out;
 }
 
 .footer.overlay.hidden {
   display: grid;
   opacity: 0;
   pointer-events: none;
-  /* Switch to position: absolute so the footer takes up no space in the layout
-    when hidden. */
-  position: absolute;
-  inset-block-end: 0;
-  inset-inline: 0;
 }
 
 /* Keep the footer while it is in use: focus inside it, or a menu opened from

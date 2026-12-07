@@ -12,6 +12,7 @@ import { type CallLayout } from "./CallLayout";
 import { type SlotProps, useUpdateLayout } from "./Grid";
 import styles from "./SpotlightExpandedLayout.module.css";
 import { useBehavior } from "../useBehavior";
+import { useControlsClearanceStyle } from "./useControlsClearanceStyle";
 import { type FloatingTile } from "../state/FloatingTile.ts";
 import {
   type GridTileViewModel,
@@ -45,7 +46,7 @@ const PipSlot: FC<PipSlotProps> = ({ model, Slot }) => {
  */
 export const makeSpotlightExpandedLayout: CallLayout<
   SpotlightExpandedLayoutModel
-> = () => ({
+> = ({ controlsClearance$ }) => ({
   foreground: "scrolling",
 
   fixed: function SpotlightExpandedLayoutFixed({
@@ -71,8 +72,10 @@ export const makeSpotlightExpandedLayout: CallLayout<
     Slot,
   }): ReactNode {
     useUpdateLayout();
+    // InterCom: the PiP keeps clear of the controls drawn over the call
+    const style = useControlsClearanceStyle(controlsClearance$);
     return (
-      <div ref={ref} className={styles.layer}>
+      <div ref={ref} className={styles.layer} style={style}>
         {model.pip && <PipSlot model={model.pip} Slot={Slot} />}
       </div>
     );

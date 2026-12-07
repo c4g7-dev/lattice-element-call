@@ -10,6 +10,7 @@ import { type ComponentType } from "react";
 import { type LayoutProps } from "./Grid";
 import { type TileViewModel } from "../state/TileViewModel";
 import { type Behavior } from "../state/Behavior";
+import { type ControlsClearance } from "./spotlightLandscapeArrangement";
 
 export interface Bounds {
   width: number;
@@ -21,6 +22,11 @@ export interface CallLayoutInputs {
    * The minimum bounds of the layout area.
    */
   minBounds$: Behavior<Bounds>;
+  /**
+   * How much of the layout area the controls cover where they are drawn over
+   * it (InterCom), whether they are showing or not. None if not given.
+   */
+  controlsClearance$?: Behavior<ControlsClearance>;
 }
 
 export interface CallLayoutOutputs<Model> {

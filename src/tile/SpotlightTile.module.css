@@ -32,6 +32,8 @@ Please see LICENSE in the repository root for full details.
   flex-basis: 100%;
   flex-shrink: 0;
   --media-view-fg-inset: 10px;
+  /* InterCom: the name and buttons above controls drawn over the tile */
+  --media-view-fg-lift: var(--call-view-safe-area-inset-bottom, 0px);
 }
 
 .tile[data-maximised="true"] .item {
@@ -40,6 +42,7 @@ Please see LICENSE in the repository root for full details.
     calc(env(safe-area-inset-right) + 10px)
     calc(var(--call-view-safe-area-inset-bottom, 0px) + 10px)
     calc(env(safe-area-inset-left) + 10px);
+  --media-view-fg-lift: 0px;
 }
 
 .item.snap {
@@ -111,7 +114,10 @@ Please see LICENSE in the repository root for full details.
   display: flex;
   gap: var(--cpd-space-2x);
   position: absolute;
-  inset-block-end: var(--cpd-space-1x);
+  /* InterCom: above controls drawn over the tile, as its name is */
+  inset-block-end: calc(
+    var(--cpd-space-1x) + var(--call-view-safe-area-inset-bottom, 0px)
+  );
   inset-inline-end: var(--cpd-space-1x);
   z-index: 1;
 }

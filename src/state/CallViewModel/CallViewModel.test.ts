@@ -750,6 +750,9 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
   });
 
   test("one-on-one mobile layout shows local tile when video is enabled", () => {
+    // A phone, where the controls come and go with a tap
+    getPlatform.mockReturnValue("android");
+    onTestFinished(() => void getPlatform.mockReturnValue("desktop"));
     withTestScheduler(({ behavior, schedule, expectObservable }) => {
       // Local participant enables their video, then disables it
       const videoInputMarbles = "    ny--n";
@@ -823,6 +826,34 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
           // It wouldn't be clear whether Alice or Bob is the remote video tile,
           // so the interface must put a name tag on it
           expectObservable(vm.showNameTags$).toBe("y", yesNo);
+        },
+      );
+    });
+  });
+
+  test("one-on-one PiP keeps its size on a desktop as the controls come and go", () => {
+    withTestScheduler(({ schedule, expectObservable }) => {
+      // The pointer crosses the call, leaves it, and a tap
+      const interactionInputMarbles = "-ab-a";
+      withCallViewModel(
+        {
+          remoteParticipants$: constant([aliceParticipant]),
+          roomMembers: [local, alice],
+          rtcMembers$: constant([localRtcMember, aliceRtcMember]),
+          videoEnabled: new Map([[localParticipant, constant(true)]]),
+          viewSize$: constant({ width: 500, height: 800 }), // A narrow window
+        },
+        (vm) => {
+          schedule(interactionInputMarbles, {
+            a: () => vm.hoverScreen(),
+            b: () => vm.unhoverScreen(),
+          });
+          expectObservable(vm.edgeToEdge$).toBe("y", yesNo);
+          expectObservable(
+            summarizeLayout$(vm.layout$).pipe(
+              map((l) => (l.type === "one-on-one-mobile" ? l.pipSize : null)),
+            ),
+          ).toBe("a", { a: "lg" });
         },
       );
     });

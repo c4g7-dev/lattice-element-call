@@ -16,7 +16,12 @@ Please see LICENSE in the repository root for full details.
 
 .pip {
   position: absolute;
-  inset: var(--cpd-space-4x);
+  /* InterCom: clear of the controls drawn over the call */
+  inset: calc(
+      var(--cpd-space-4x) + var(--call-view-controls-clearance-top, 0px)
+    )
+    var(--cpd-space-4x)
+    calc(var(--cpd-space-4x) + var(--call-view-controls-clearance-bottom, 0px));
 }
 
 /* Give the PiP a landscape aspect ratio */

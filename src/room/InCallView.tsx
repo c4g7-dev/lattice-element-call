@@ -90,6 +90,11 @@ import { makeOneOnOneMobileLayout } from "../grid/OneOnOneMobileLayout";
 import { makeEqualGridLayout } from "../grid/EqualGridLayout";
 import { makeSpotlightExpandedLayout } from "../grid/SpotlightExpandedLayout";
 import { makeSpotlightLandscapeLayout } from "../grid/SpotlightLandscapeLayout";
+import {
+  arrangeSpotlightLandscape,
+  type ControlsClearance,
+  noClearance,
+} from "../grid/spotlightLandscapeArrangement";
 import { makeSpotlightPortraitLayout } from "../grid/SpotlightPortraitLayout";
 import {
   GridTileViewModel,
@@ -167,6 +172,7 @@ declare module "react" {
   interface CSSProperties {
     "--call-view-safe-area-inset-top"?: string;
     "--call-view-safe-area-inset-bottom"?: string;
+    "--call-view-controls-inset-inline"?: string;
   }
 }
 
@@ -686,6 +692,29 @@ export const InCallView: FC<InCallViewProps> = ({
   );
   const gridBounds$ = useValueBehavior(gridBounds);
 
+  // InterCom: controls drawn over the call (an edge-to-edge layout) are there
+  // whether they show or not, as far as the tiles are concerned. They never
+  // take space from the tiles, and what must not be covered (the small tiles,
+  // names and buttons) keeps clear of them all the time, so that nothing
+  // moves when they come and go: they fade.
+  const controlsClearance = useMemo<ControlsClearance>(
+    () =>
+      edgeToEdge
+        ? {
+            top: headerStyle === HeaderStyle.Standard ? headerBounds.height : 0,
+            bottom: showControls ? footerBounds.height : 0,
+          }
+        : noClearance,
+    [
+      edgeToEdge,
+      headerStyle,
+      headerBounds.height,
+      showControls,
+      footerBounds.height,
+    ],
+  );
+  const controlsClearance$ = useValueBehavior(controlsClearance);
+
   useAppBarHidden(!showHeader);
   useAppBarSubtitle(
     ringingVm && vm.ringingStatusLocation === "app_bar" && (
@@ -701,8 +730,9 @@ export const InCallView: FC<InCallViewProps> = ({
     }
     case HeaderStyle.None:
       // Cosmetic header to fill out space while still affecting the bounds of
-      // the grid
-      header = showHeader && (
+      // the grid. Not over an edge-to-edge layout (InterCom), whose grid it
+      // would push down and up again as the controls come and go.
+      header = showHeader && !edgeToEdge && (
         <div
           className={classNames(styles.header, styles.filler)}
           ref={headerRef}
@@ -870,7 +900,7 @@ export const InCallView: FC<InCallViewProps> = ({
   );
 
   const layouts = useMemo(() => {
-    const inputs = { minBounds$: gridBounds$ };
+    const inputs = { minBounds$: gridBounds$, controlsClearance$ };
     return {
       grid: makeGridLayout(inputs),
       "spotlight-landscape": makeSpotlightLandscapeLayout(inputs),
@@ -880,9 +910,21 @@ export const InCallView: FC<InCallViewProps> = ({
       "one-on-one-mobile": makeOneOnOneMobileLayout(inputs),
       "equal-grid": makeEqualGridLayout(inputs),
     };
-  }, [gridBounds$]);
+  }, [gridBounds$, controlsClearance$]);
 
-  const showFooter = useBehavior(footerVm.showFooter$);
+  // The landscape spotlight's tile and the strip, where the controls are
+  // drawn over them: how much of the tile's foot they cover, and how far in
+  // from the sides the two are, which is where the controls are put
+  const landscape =
+    layout.type === "spotlight-landscape" && edgeToEdge
+      ? arrangeSpotlightLandscape(
+          gridBounds.width,
+          gridBounds.height,
+          layout.shares.length + layout.grid.length,
+          controlsClearance,
+        )
+      : null;
+
   const renderContent = (): JSX.Element => {
     if (layout.type === "pip") {
       return (
@@ -916,20 +958,21 @@ export const InCallView: FC<InCallViewProps> = ({
           // If edge-to-edge, compute new safe area insets that account for the
           // header and footer, passing them down to the tiles.
           "--call-view-safe-area-inset-top":
-            edgeToEdge && headerStyle !== HeaderStyle.None && showHeader
-              ? // Header has two relevant cases: if it's an app bar, it lives
-                // outside the InCallView and consumes the safe area insets
-                // itself. Otherwise account for the safe area and header size
-                // as part of the InCallView.
-                headerStyle === HeaderStyle.AppBar
-                ? `${topWithinRoot}px`
-                : `calc(env(safe-area-inset-top) + ${headerBounds.height}px)`
-              : undefined,
-          "--call-view-safe-area-inset-bottom":
-            edgeToEdge && showFooter
-              ? // Footer always lives inside the InCallView.
-                `calc(env(safe-area-inset-bottom) + ${footerBounds.height}px)`
-              : undefined,
+            edgeToEdge && headerStyle === HeaderStyle.AppBar && showHeader
+              ? // An app bar lives outside the InCallView and consumes the
+                // safe area insets itself
+                `${topWithinRoot}px`
+              : edgeToEdge && headerStyle === HeaderStyle.Standard
+                ? // The header's place, whether it shows or not (InterCom)
+                  `calc(env(safe-area-inset-top) + ${controlsClearance.top}px)`
+                : undefined,
+          "--call-view-safe-area-inset-bottom": !edgeToEdge
+            ? undefined
+            : landscape !== null
+              ? // The part of the spotlight's tile under the controls
+                `${landscape.spotlightClearance}px`
+              : // The footer's place, whether it shows or not (InterCom)
+                `calc(env(safe-area-inset-bottom) + ${controlsClearance.bottom}px)`,
         }}
         model={layout}
         Layout={layers.fixed}
@@ -1033,6 +1076,15 @@ export const InCallView: FC<InCallViewProps> = ({
         [styles.overflowing]: overflowing,
       })}
       ref={containerRef}
+      style={
+        landscape !== null
+          ? {
+              // The controls under the spotlight and the strip, not out at
+              // the far sides of a wide call
+              "--call-view-controls-inset-inline": `${landscape.inlineInset}px`,
+            }
+          : undefined
+      }
       // Which layout the call has settled on, for tests and for anyone
       // wondering why the call looks the way it does at the size it was given
       data-layout={layout.type}
