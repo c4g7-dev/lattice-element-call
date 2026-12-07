@@ -16,6 +16,7 @@ import {
   playReactionsSound as playReactionsSoundSetting,
   developerMode as developerModeSetting,
   diagnosticsOverlay as diagnosticsOverlaySetting,
+  watchStreamsAutomatically as watchStreamsAutomaticallySetting,
   useSetting,
 } from "./settings";
 
@@ -37,6 +38,10 @@ export const PreferencesSettingsTab: FC = () => {
   ): void => {
     fn(e.target.checked);
   };
+
+  const [watchAutomatically, setWatchAutomatically] = useSetting(
+    watchStreamsAutomaticallySetting,
+  );
 
   const [developerMode, setDeveloperMode] = useSetting(developerModeSetting);
   const [diagnostics, setDiagnostics] = useSetting(diagnosticsOverlaySetting);
@@ -76,6 +81,18 @@ export const PreferencesSettingsTab: FC = () => {
           type="checkbox"
           checked={playReactionsSound}
           onChange={(e) => onChangeSetting(e, setPlayReactionSound)}
+        />
+      </FieldRow>
+      <FieldRow>
+        <InputField
+          id="watchStreamsAutomatically"
+          label={t("settings.preferences_tab.watch_automatically_label")}
+          description={t(
+            "settings.preferences_tab.watch_automatically_description",
+          )}
+          type="checkbox"
+          checked={watchAutomatically}
+          onChange={(e) => onChangeSetting(e, setWatchAutomatically)}
         />
       </FieldRow>
       <FieldRow>

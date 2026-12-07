@@ -320,11 +320,15 @@ export function createRTCParticipation(
 function createBackend(
   scope: ObservableScope,
   client: MatrixClient,
-  { backend, mediaQuality }: RTCParticipationOptions,
+  { backend, mediaQuality, optInSources }: RTCParticipationOptions,
   context: MediaBackendContext,
 ): MediaBackend {
   if (backend) return backend(scope, context);
-  return createLivekitBackend(scope, context, { client, mediaQuality });
+  return createLivekitBackend(scope, context, {
+    client,
+    mediaQuality,
+    optInSources,
+  });
 }
 
 /** The slot's per-participant keys: the ones it already holds on subscribe, then each new one. */

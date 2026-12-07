@@ -166,6 +166,15 @@ export const soundEffectVolume = new Setting<number>(
 
 export const muteAllAudio = new Setting<boolean>("mute-all-audio", false);
 
+/**
+ * Whether the others' screen shares are received as they start, rather than
+ * waiting for Watch stream. Off by default, as on Discord.
+ */
+export const watchStreamsAutomatically = new Setting<boolean>(
+  "watch-streams-automatically",
+  false,
+);
+
 export const alwaysShowSelf = new Setting<boolean>("always-show-self", true);
 
 export const alwaysShowIphoneEarpiece = new Setting<boolean>(

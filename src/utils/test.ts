@@ -91,6 +91,7 @@ import {
   createRemoteScreenShare,
   type RemoteScreenShareViewModel,
 } from "../state/media/RemoteScreenShareViewModel";
+import { type NamedViewer } from "../state/watching/watching";
 
 export function withFakeTimers(continuation: () => void): void {
   vi.useFakeTimers();
@@ -417,16 +418,28 @@ export function mockRemoteMedia(
 export function mockRemoteScreenShare(
   rtcMember: CallMembership,
   roomMember: Partial<RoomMember>,
-  tracks: MockTracks,
+  tracks: MockTracks | Behavior<MockTracks>,
+  // Watched, as a share is in a call of two
+  watching: {
+    watched$?: Observable<boolean>;
+    watch?: () => void;
+    stopWatching?: () => void;
+    viewers$?: Observable<NamedViewer[]>;
+  } = {},
 ): RemoteScreenShareViewModel {
   const member = mockMatrixRoomMember(rtcMember, roomMember);
   return createRemoteScreenShare(testScope(), {
+    watched$: watching.watched$ ?? constant(true),
+    watch: watching.watch ?? ((): void => {}),
+    stopWatching: watching.stopWatching ?? ((): void => {}),
+    viewers$: watching.viewers$ ?? constant([]),
     id: "screenshare",
     userId: member.userId,
     member: mockRTCMember(false, {
       membership: rtcMember,
       roomMember,
-      tracks$: constant(tracks),
+      tracks$:
+        tracks === null || Array.isArray(tracks) ? constant(tracks) : tracks,
     }),
     encryptionSystem: { kind: E2eeType.PER_PARTICIPANT },
     transport$: constant(exampleTransport),

@@ -120,6 +120,13 @@ export interface RTCParticipationOptions {
   /** Limits on what is published; LiveKit's defaults otherwise. */
   mediaQuality?: MediaQuality;
   /**
+   * Sources of remote members that are not received until the application
+   * asks for them with `setSubscribed` on the track, such as screen shares
+   * watched only on request. Everything else is received as soon as it is
+   * published. None by default.
+   */
+  optInSources?: readonly MediaSource[];
+  /**
    * Use this transport instead of asking the homeserver. Any shape the
    * backend serves: for LiveKit a `url`, a `livekit_service_url` or both.
    */

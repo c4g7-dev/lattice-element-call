@@ -290,3 +290,99 @@ test("a share in a tile of its own is focused with a click", () => {
     vi.useRealTimers();
   }
 });
+
+function renderShare(vm: MediaViewModel): ReturnType<typeof render> {
+  return render(
+    <TooltipProvider>
+      <SpotlightTile
+        vm={
+          new SpotlightTileViewModel(
+            constant([vm]),
+            constant(false),
+            constant("solid"),
+          )
+        }
+        targetWidth={600}
+        targetHeight={400}
+        expanded={false}
+        onToggleExpanded={vi.fn()}
+        showIndicators
+        showNameTags
+        showRingingStatus
+        focusable
+      />
+    </TooltipProvider>,
+  );
+}
+
+test("a share nobody here watches offers Watch stream, and nothing else", async () => {
+  const user = userEvent.setup();
+  const watched$ = new BehaviorSubject(false);
+  const watch = vi.fn(() => watched$.next(true));
+  const vm = mockRemoteScreenShare(
+    mockRtcMembership("@bob:example.org", "BBBB"),
+    { rawDisplayName: "Bob Example" },
+    [],
+    { watched$, watch },
+  );
+  const { container } = renderShare(vm);
+  expect(await axe(container)).toHaveNoViolations();
+
+  screen.getByText("Bob Example is streaming");
+  expect(screen.queryByTestId("tile_fullscreen")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("tile_pop_out")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("tile_stop_watching")).not.toBeInTheDocument();
+  // Nobody watches: no count
+  expect(screen.queryByTestId("share_viewers")).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Watch stream" }));
+  expect(watch).toHaveBeenCalledOnce();
+  expect(screen.queryByTestId("stream_prompt")).not.toBeInTheDocument();
+});
+
+test("a watched share offers Stop watching", () => {
+  const stopWatching = vi.fn();
+  const vm = mockRemoteScreenShare(
+    mockRtcMembership("@bob:example.org", "BBBB"),
+    { rawDisplayName: "Bob Example" },
+    [],
+    { watched$: constant(true), stopWatching },
+  );
+  renderShare(vm);
+  expect(screen.queryByTestId("stream_prompt")).not.toBeInTheDocument();
+  // Among the actions shown while the tile is pointed at
+  fireEvent.click(screen.getByRole("button", { name: "Stop watching" }));
+  expect(stopWatching).toHaveBeenCalledOnce();
+});
+
+test("a share shows how many watch it, and who", () => {
+  const vm = mockRemoteScreenShare(
+    mockRtcMembership("@bob:example.org", "BBBB"),
+    { rawDisplayName: "Bob Example" },
+    [],
+    {
+      watched$: constant(false),
+      viewers$: constant([
+        {
+          userId: "@carol:example.org",
+          name: "Carol Sample",
+          you: false,
+          olderApp: false,
+        },
+        {
+          userId: "@dave:example.org",
+          name: "Dave Placeholder",
+          you: false,
+          olderApp: true,
+        },
+      ]),
+    },
+  );
+  renderShare(vm);
+  expect(screen.getByTestId("share_viewers_count")).toHaveTextContent("2");
+  screen.getByRole("button", { name: "2 watching" });
+  const list = screen.getByRole("tooltip", { hidden: true });
+  expect(list).toHaveTextContent("Carol Sample");
+  expect(list).toHaveTextContent("Dave Placeholder");
+  expect(list).toHaveTextContent("Older app: sees every stream");
+});

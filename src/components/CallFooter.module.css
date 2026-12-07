@@ -149,8 +149,14 @@ Once we exceed 500 we hide everything except the buttons.
   }
 }
 
+/* InterCom: who watches our share, beside the share button */
+.shareViewers {
+  align-self: center;
+}
+
 @container element-call (max-width: 370px) {
-  .shareScreen {
+  .shareScreen,
+  .shareViewers {
     display: none;
   }
 

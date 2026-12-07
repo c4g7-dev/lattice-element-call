@@ -31,6 +31,8 @@ import { ShareSplitButton } from "./ShareSplitButton";
 import { useShareControls } from "./useShareControls";
 import { setShareDialog, shareDialog$ } from "../state/quickShare";
 import { useDialogOverHost } from "../useHostOverlay";
+import { ShareViewers } from "../tile/ShareWatch";
+import { type NamedViewer } from "../state/watching/watching";
 
 export interface AudioOutputSwitcher {
   targetOutput: string;
@@ -79,6 +81,8 @@ export interface FooterState {
   layoutSwitchVm: LayoutSwitchViewModel | null;
 
   sharingScreen: boolean;
+  /** Who sees our share, beside the share button while we share. */
+  shareViewers: NamedViewer[];
 
   /** Also controls if the audio output button is visible */
   audioOutputSwitcher: AudioOutputSwitcher | undefined;
@@ -113,6 +117,7 @@ export const CallFooter: FC<FooterProps> = ({
   const cameraMenuVm = useBehavior(vm.cameraMenuVm$);
   const openSettings = useBehavior(vm.openSettings$);
   const sharingScreen = useBehavior(vm.sharingScreen$);
+  const shareViewers = useBehavior(vm.shareViewers$);
   const toggleScreenSharing = useBehavior(vm.toggleScreenSharing$);
   const reactionIdentifier = useBehavior(vm.reactionIdentifier$);
   const reactionData = useBehavior(vm.reactionData$);
@@ -184,6 +189,16 @@ export const CallFooter: FC<FooterProps> = ({
         onSettings={showModals ? shareControls.openSettings : undefined}
       />,
     );
+    // You are sharing: and who is watching
+    if (sharingScreen)
+      buttons.push(
+        <ShareViewers
+          key="share_viewers"
+          viewers={shareViewers ?? []}
+          placement="above"
+          className={styles.shareViewers}
+        />,
+      );
   }
 
   // Reaction button contains a pretty large menu, so treat it like a modal
