@@ -198,3 +198,70 @@ describe("what the share will be", () => {
     expect(shareAudioSummary("mix", [], there)).toEqual({ kind: "none" });
   });
 });
+
+describe("the apps of a share's audio sources (Windows)", () => {
+  const apps = [
+    {
+      key: "tunebox.exe",
+      name: "Tunebox",
+      windows: ["Song - Tunebox"],
+      icon: "data:image/png;base64,AAAA",
+    },
+    { key: "starcourier.exe", name: "StarCourier", windows: ["Star Courier"] },
+  ];
+  const windowsInputs = {
+    sinks: null,
+    apps,
+    windowApp: { label: "App of the shared window", detail: "Now: Notes" },
+    shareInputs: [],
+    audioInputs: [{ id: "cable", label: "Virtual Cable" }],
+    mix: [
+      { id: "app:*", gain: 1, muted: false },
+      { id: "app:starcourier.exe", gain: 0.5, muted: false },
+      { id: "app:closed.exe", gain: 1, muted: false },
+    ],
+    unavailableLabel: "Previously selected source",
+  };
+
+  it("come first, the shared window's app leading, with icons and windows", () => {
+    const windowsGroups = shareSourceGroups(windowsInputs);
+    expect(windowsGroups.map((g) => g.id)).toEqual(["apps", "inputs", "gone"]);
+    const [appRows] = windowsGroups;
+    expect(
+      appRows.rows.map((r) => [r.id, r.label, r.apps, r.icon, r.selected]),
+    ).toEqual([
+      ["app:*", "App of the shared window", ["Now: Notes"], undefined, true],
+      [
+        "app:tunebox.exe",
+        "Tunebox",
+        ["Song - Tunebox"],
+        "data:image/png;base64,AAAA",
+        false,
+      ],
+      ["app:starcourier.exe", "StarCourier", ["Star Courier"], undefined, true],
+    ]);
+    // An app picked once and not running now, by its program's name
+    expect(windowsGroups[2].rows.map((r) => [r.id, r.label])).toEqual([
+      ["app:closed.exe", "closed"],
+    ]);
+    expect(availableSourceIds(windowsGroups)).toEqual(
+      new Set(["app:*", "app:tunebox.exe", "app:starcourier.exe", "cable"]),
+    );
+  });
+
+  it("are found by a window's title", () => {
+    expect(
+      ids(searchShareSources(shareSourceGroups(windowsInputs), "song")),
+    ).toEqual([["app:tunebox.exe"]]);
+  });
+
+  it("are left out where the host offers none", () => {
+    const none = shareSourceGroups({ ...windowsInputs, apps: null });
+    expect(none.map((g) => g.id)).toEqual(["inputs", "gone"]);
+    expect(none[1].rows.map((r) => r.label)).toEqual([
+      "Previously selected source",
+      "starcourier",
+      "closed",
+    ]);
+  });
+});

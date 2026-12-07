@@ -23,9 +23,33 @@ export type SystemAudioSupport = "live" | "start" | "none";
 export interface ShareCaptureCapabilities {
   platform: SharePlatform;
   systemAudio: SystemAudioSupport;
-  /** Whether what plays into one output (one app) can be shared on its own. */
+  /**
+   * Whether single apps can be shared on their own: what plays into one
+   * output on Linux, one app's process tree on Windows.
+   */
   appAudio: boolean;
+  /** Why they cannot, where it is the system's version (Windows before 10 2004). */
+  appAudioReason?: "os-version";
 }
+
+/** An app with windows whose sound the host can capture on its own (Windows). */
+export interface ShareApp {
+  /** What it is named by to the host: its program file, in lower case. */
+  key: string;
+  name: string;
+  /** The titles of its windows. */
+  windows: string[];
+  /** A small PNG of its icon, as a data URL. */
+  icon?: string;
+}
+
+/** Why the host would not capture an app's sound. */
+export type AppAudioRefusal =
+  | "unsupported"
+  | "no-share"
+  /** The shared window's app was asked for, and a screen is shared. */
+  | "no-window"
+  | "not-running";
 
 /** A display of the host's, as its screen API describes it. */
 export interface HostDisplay {
@@ -69,7 +93,24 @@ export interface ShareCaptureHost {
   prepareSystemAudio(): Promise<boolean>;
   /** What the share that is on shows; undefined where the host cannot say. */
   sharedSource(): Promise<SharedSource | undefined>;
+  /**
+   * The apps whose sound can be shared on their own (Windows); not
+   * supported where the host cannot. Absent on hosts from before it.
+   */
+  listApps?(): Promise<{ supported: boolean; apps: ShareApp[] }>;
+  /**
+   * Has the host answer the next capture with the source shared now and one
+   * app's sound, without its picker: the app named by its key, or
+   * {@link SHARED_WINDOW_APP} for the shared window's. The host looks its
+   * process up itself.
+   */
+  prepareAppAudio?(
+    app: string,
+  ): Promise<{ armed: boolean; reason?: AppAudioRefusal }>;
 }
+
+/** What the host is asked for to have the app of the shared window. */
+export const SHARED_WINDOW_APP = "*";
 
 const PLATFORMS = new Set<unknown>(["linux", "windows", "macos", "other"]);
 const SUPPORT = new Set<unknown>(["live", "start", "none"]);
@@ -85,7 +126,57 @@ export function parseCapabilities(
     platform: v.platform as SharePlatform,
     systemAudio: v.systemAudio as SystemAudioSupport,
     appAudio: v.appAudio === true,
+    ...(v.appAudioReason === "os-version" && {
+      appAudioReason: "os-version" as const,
+    }),
   };
+}
+
+/** A program file's name, as the host names an app by. */
+// oxlint-disable-next-line no-control-regex
+const APP_KEY = /^[^\\/:*?"<>|\u0000-\u001f]{1,120}\.exe$/i;
+const REFUSALS = new Set<unknown>([
+  "unsupported",
+  "no-share",
+  "no-window",
+  "not-running",
+]);
+/** The most of an icon taken: a 32 px PNG is a few kilobytes. */
+const MAX_ICON_LENGTH = 64 * 1024;
+
+/** The host's apps as they can be trusted: known shapes, each once, icons only as PNG data. */
+export function parseShareApps(value: unknown): ShareApp[] {
+  if (!Array.isArray(value)) return [];
+  const apps = new Map<string, ShareApp>();
+  for (const entry of value.slice(0, 200)) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const v = entry as Record<string, unknown>;
+    if (typeof v.key !== "string" || !APP_KEY.test(v.key) || apps.has(v.key))
+      continue;
+    const name =
+      typeof v.name === "string" && v.name.trim()
+        ? v.name.trim().slice(0, 100)
+        : v.key.replace(/\.exe$/i, "");
+    const windows = Array.isArray(v.windows)
+      ? v.windows
+          .filter((w): w is string => typeof w === "string" && w !== "")
+          .slice(0, 8)
+          .map((w) => w.slice(0, 200))
+      : [];
+    const icon =
+      typeof v.icon === "string" &&
+      v.icon.startsWith("data:image/png;base64,") &&
+      v.icon.length <= MAX_ICON_LENGTH
+        ? v.icon
+        : undefined;
+    apps.set(v.key, {
+      key: v.key,
+      name,
+      windows,
+      ...(icon !== undefined && { icon }),
+    });
+  }
+  return [...apps.values()];
 }
 
 const RIGHT_ANGLES = new Set<unknown>([0, 90, 180, 270]);
@@ -169,6 +260,37 @@ export function createWidgetShareCapture(
         return parseSharedSource(await send({ op: "source" }));
       } catch {
         return undefined;
+      }
+    },
+    listApps: async () => {
+      try {
+        const reply = (await send({ op: "list_apps" })) as {
+          supported?: unknown;
+          apps?: unknown;
+        } | null;
+        return reply?.supported === true
+          ? { supported: true, apps: parseShareApps(reply.apps) }
+          : { supported: false, apps: [] };
+      } catch {
+        // A host from before single apps does not know the request
+        return { supported: false, apps: [] };
+      }
+    },
+    prepareAppAudio: async (app) => {
+      try {
+        const reply = (await send({ op: "arm_app_audio", app })) as {
+          armed?: unknown;
+          reason?: unknown;
+        } | null;
+        if (reply?.armed === true) return { armed: true };
+        return {
+          armed: false,
+          reason: REFUSALS.has(reply?.reason)
+            ? (reply!.reason as AppAudioRefusal)
+            : "unsupported",
+        };
+      } catch {
+        return { armed: false, reason: "unsupported" };
       }
     },
   };

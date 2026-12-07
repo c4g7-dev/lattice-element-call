@@ -8,15 +8,19 @@ Please see LICENSE in the repository root for full details.
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  appChoice,
+  appOfChoice,
+  findDeviceByDescription,
   isShareSourceLabel,
+  mixSourceKind,
+  prepareSinkDevice,
   sanitizeMix,
   shareAudioMix,
   shareAudioMode,
-  findDeviceByDescription,
-  prepareSinkDevice,
   sinkChoice,
   sinkLabel,
   sinkOfChoice,
+  WINDOW_APP_CHOICE,
 } from "./shareAudioSink";
 import { type ShareAudioHost } from "../HostBridge";
 
@@ -174,5 +178,22 @@ describe("the share audio settings", () => {
     ]);
     expect(sanitizeMix("nonsense")).toEqual([]);
     expect(sanitizeMix(undefined)).toEqual([]);
+  });
+});
+
+describe("the app choice (Windows)", () => {
+  it("round-trips an app's key and is told from every other choice", () => {
+    expect(appChoice("tunebox.exe")).toBe("app:tunebox.exe");
+    expect(appOfChoice("app:tunebox.exe")).toBe("tunebox.exe");
+    expect(appOfChoice(WINDOW_APP_CHOICE)).toBe("*");
+    for (const other of ["app:", "sink:music", "mic", "system", "none"])
+      expect(appOfChoice(other)).toBeUndefined();
+  });
+
+  it("names a source's kind for the diagnostics", () => {
+    expect(mixSourceKind("app:tunebox.exe")).toBe("app");
+    expect(mixSourceKind(WINDOW_APP_CHOICE)).toBe("app");
+    expect(mixSourceKind("sink:music")).toBe("sink");
+    expect(mixSourceKind("a-device-id")).toBe("device");
   });
 });

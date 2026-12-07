@@ -103,7 +103,12 @@ import {
 } from "../egressBudget";
 import { type HostParticipantState, hostParticipants$ } from "../hostCallState";
 import { type SoundRoster, soundRoster } from "../callEventSounds";
-import { shareAudioMix, shareAudioMode } from "../shareAudioSink";
+import {
+  shareAudioMix,
+  shareAudioMode,
+  WINDOW_APP_CHOICE,
+} from "../shareAudioSink";
+import { openAppAudio, whenTrue } from "../shareAppAudio";
 import { createShareAudioMix, mixSourceKinds } from "../shareAudioMixer";
 import { createLiveShare, createLiveShareAudio } from "../liveShare";
 import {
@@ -1949,9 +1954,22 @@ export function createCallViewModel$(
   }
   // Unless it is the picker's own, a share's audio is a mix made here: one
   // track for as long as the share is on, with the sources and their gains
-  // following the settings, so that they can change without republishing
-  const { start: startShareAudioMix, end: endShareAudioMix } =
-    createShareAudioMix(scope, hostBridge.shareAudio);
+  // following the settings, so that they can change without republishing.
+  // An app's sound (Windows) is a capture the host arms, once a share is on
+  const shareCapture = hostBridge.shareCapture;
+  const openApp =
+    shareCapture?.prepareAppAudio === undefined
+      ? undefined
+      : async (app: string, signal: AbortSignal): Promise<MediaStream> =>
+          openAppAudio(shareCapture, app, {
+            signal,
+            whenShared: async (s) => whenTrue(sharingScreen$, s),
+          });
+  const {
+    start: startShareAudioMix,
+    end: endShareAudioMix,
+    refresh: refreshShareAudioMix,
+  } = createShareAudioMix(scope, hostBridge.shareAudio, undefined, openApp);
   sharingScreen$.pipe(pairwise(), scope.bind()).subscribe(([was, is]) => {
     if (was && !is) endShareAudioMix();
   });
@@ -1977,6 +1995,8 @@ export function createCallViewModel$(
         capture: screenShareSettings,
       }),
     sourceChanged: shareSourceChanged$,
+    // The shared window's app is another one now, or none for a screen
+    onSourceSwapped: () => refreshShareAudioMix([WINDOW_APP_CHOICE]),
   });
 
   /**

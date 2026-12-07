@@ -35,9 +35,11 @@ import { useBehavior } from "../useBehavior";
 import { Config } from "../config/Config";
 import {
   ShareAudioSources,
+  useShareApps,
   useShareAudioSupport,
   useShareDevices,
   useShareSinks,
+  useWindowAppRow,
 } from "./ShareAudioSources";
 import { effectiveShareAudioMode } from "../state/shareAudioLive";
 import { type LiveShareControls, liveShare$ } from "../state/liveShare";
@@ -113,12 +115,16 @@ const Summary: FC = () => {
   const { shareInputs, audioInputs } = useShareDevices();
   const mix = shareAudioMix(choice, storedMix);
   const support = useShareAudioSupport();
+  const apps = useShareApps(support);
+  const windowApp = useWindowAppRow(false);
   const audio = shareAudioSummary(
     effectiveShareAudioMode(shareAudioMode(choice), support),
     mix,
     availableSourceIds(
       shareSourceGroups({
         sinks,
+        apps,
+        windowApp,
         shareInputs,
         audioInputs,
         mix,

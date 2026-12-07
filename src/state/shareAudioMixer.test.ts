@@ -11,9 +11,11 @@ import {
   createShareAudioMix,
   mixGain,
   mixSourceConstraints,
+  mixSourceKinds,
   ShareAudioMixer,
   shareAudioMixStatus$,
 } from "./shareAudioMixer";
+import { AppAudioRefused } from "./shareAppAudio";
 import { type ShareAudioHost } from "../HostBridge";
 import { diagBuffer, diagOutput, resetDiag } from "../diagnostics/diag";
 import { ObservableScope } from "./ObservableScope";
@@ -477,5 +479,210 @@ describe("createShareAudioMix", () => {
       ["update", ["device"], [130]],
       ["end", undefined, undefined],
     ]);
+  });
+});
+
+describe("an app's sound in the mix (Windows)", () => {
+  function appMixer(): {
+    mixer: ShareAudioMixer;
+    ctx: ReturnType<typeof fakeContext>;
+    openApp: ReturnType<
+      typeof vi.fn<(app: string, signal: AbortSignal) => Promise<MediaStream>>
+    >;
+    tracks: Map<string, ReturnType<typeof fakeTrack>>;
+    getUserMedia: ReturnType<typeof vi.fn>;
+  } {
+    const ctx = fakeContext();
+    const tracks = new Map<string, ReturnType<typeof fakeTrack>>();
+    const openApp = vi.fn(async (app: string, signal: AbortSignal) => {
+      expect(signal).toBeInstanceOf(AbortSignal);
+      if (app === "*") throw new AppAudioRefused("no-window");
+      if (app === "missing.exe") throw new AppAudioRefused("not-running");
+      const track = fakeTrack();
+      tracks.set(app, track);
+      return Promise.resolve({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      } as unknown as MediaStream);
+    });
+    const getUserMedia = vi.fn();
+    const mixer = new ShareAudioMixer({
+      createContext: () => ctx.context,
+      getUserMedia,
+      openApp,
+    });
+    return { mixer, ctx, openApp, tracks, getUserMedia };
+  }
+
+  it("captures each app on its own, mixed like any source", async () => {
+    const { mixer, ctx, openApp, getUserMedia } = appMixer();
+    await mixer.setSources([
+      source("app:tunebox.exe", 0.5),
+      source("app:starcourier.exe"),
+    ]);
+    expect(openApp.mock.calls.map(([app]) => app)).toEqual([
+      "tunebox.exe",
+      "starcourier.exe",
+    ]);
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(mixer.liveSources).toEqual([
+      "app:tunebox.exe",
+      "app:starcourier.exe",
+    ]);
+    expect(ctx.gains.map((g) => g.gain.value)).toEqual([0.5, 1]);
+    expect(shareAudioMixStatus$.value).toEqual({
+      "app:tunebox.exe": "live",
+      "app:starcourier.exe": "live",
+    });
+  });
+
+  it("marks the shared window's app as having nothing to give while a screen is shared, and an app not running as failed", async () => {
+    const { mixer } = appMixer();
+    await mixer.setSources([source("app:*"), source("app:missing.exe")]);
+    expect(mixer.liveSources).toEqual([]);
+    expect(shareAudioMixStatus$.value).toEqual({
+      "app:*": "inactive",
+      "app:missing.exe": "failed",
+    });
+  });
+
+  it("opens the shared window's app anew once another window is shared", async () => {
+    const { mixer, openApp, tracks } = appMixer();
+    await mixer.setSources([source("app:*")]);
+    expect(openApp).toHaveBeenCalledTimes(1);
+    // A source that is inactive is not tried again by a change of gain
+    await mixer.setSources([source("app:*", 0.8)]);
+    expect(openApp).toHaveBeenCalledTimes(1);
+
+    openApp.mockImplementation(async (app: string) => {
+      const track = fakeTrack();
+      tracks.set(app, track);
+      return Promise.resolve({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      } as unknown as MediaStream);
+    });
+    await mixer.refresh(["app:*"]);
+    expect(openApp).toHaveBeenCalledTimes(2);
+    expect(shareAudioMixStatus$.value).toEqual({ "app:*": "live" });
+    // And again, for the next window: the old capture is let go of
+    const first = tracks.get("*")!;
+    await mixer.refresh(["app:*"]);
+    expect(first.stop).toHaveBeenCalled();
+    expect(openApp).toHaveBeenCalledTimes(3);
+    // Nothing happens for a source not in the mix
+    await mixer.refresh(["app:other.exe"]);
+    expect(openApp).toHaveBeenCalledTimes(3);
+  });
+
+  it("opens the shared window's app again where the window changed while it was being opened", async () => {
+    const { mixer, openApp, tracks } = appMixer();
+    const opened: ((stream: MediaStream) => void)[] = [];
+    openApp.mockImplementation(
+      async (app: string) =>
+        new Promise<MediaStream>((resolve) => {
+          const track = fakeTrack();
+          tracks.set(`${app}#${opened.length}`, track);
+          opened.push(() =>
+            resolve({
+              getTracks: () => [track],
+              getAudioTracks: () => [track],
+            } as unknown as MediaStream),
+          );
+        }),
+    );
+    const adding = mixer.setSources([source("app:*")]);
+    await vi.waitFor(() => expect(openApp).toHaveBeenCalledTimes(1));
+    const refreshing = mixer.refresh(["app:*"]);
+    // The capture of the old window's app arrives after the change
+    opened[0](undefined as never);
+    await adding;
+    await vi.waitFor(() => expect(openApp).toHaveBeenCalledTimes(2));
+    expect(tracks.get("*#0")!.stop).toHaveBeenCalled();
+    opened[1](undefined as never);
+    await refreshing;
+    expect(mixer.liveSources).toEqual(["app:*"]);
+    expect(tracks.get("*#1")!.stop).not.toHaveBeenCalled();
+  });
+
+  it("cannot mix an app where the host has no app capture", async () => {
+    const ctx = fakeContext();
+    const mixer = new ShareAudioMixer({ createContext: () => ctx.context });
+    await mixer.setSources([source("app:tunebox.exe")]);
+    expect(shareAudioMixStatus$.value).toEqual({
+      "app:tunebox.exe": "failed",
+    });
+  });
+
+  it("aborts what still waits for the share when the mix ends, and stops the captures", async () => {
+    const { mixer, openApp, tracks } = appMixer();
+    await mixer.setSources([source("app:tunebox.exe")]);
+    let waiting!: AbortSignal;
+    openApp.mockImplementationOnce(
+      async (_app, signal) =>
+        new Promise<MediaStream>((_resolve, reject) => {
+          waiting = signal;
+          signal.addEventListener("abort", () => reject(signal.reason));
+        }),
+    );
+    const adding = mixer.setSources([
+      source("app:tunebox.exe"),
+      source("app:starcourier.exe"),
+    ]);
+    await vi.waitFor(() => expect(waiting).toBeDefined());
+    mixer.close();
+    await adding;
+    expect(waiting.aborted).toBe(true);
+    expect(tracks.get("tunebox.exe")!.stop).toHaveBeenCalled();
+    expect(shareAudioMixStatus$.value).toEqual({});
+  });
+
+  it("records an app by kind, and only whether it is the shared window's", async () => {
+    const { mixer } = appMixer();
+    await mixer.setSources([source("app:tunebox.exe"), source("app:*")]);
+    const records = diagBuffer().filter((r) => r.type === "share_audio_source");
+    expect(records.map((r) => [r.kind, r.window, r.change])).toEqual(
+      expect.arrayContaining([
+        ["app", false, "added"],
+        ["app", true, "inactive"],
+      ]),
+    );
+    expect(JSON.stringify(records)).not.toContain("tunebox");
+    expect(
+      mixSourceKinds([source("app:x.exe"), source("sink:a"), source("d")]),
+    ).toEqual(["app", "sink", "device"]);
+  });
+
+  it("hands the app capture to every mix it starts, and refreshes the one that is on", () => {
+    const scope = new ObservableScope();
+    screenShareAudioSource.setValue("mix");
+    screenShareAudioMix.setValue([source("app:*")]);
+    try {
+      const openApp = vi.fn();
+      const refresh = vi.fn().mockResolvedValue(undefined);
+      const mix = createShareAudioMix(
+        scope,
+        undefined,
+        (options) => {
+          expect(options.openApp).toBe(openApp);
+          return {
+            track: fakeTrack(),
+            setSources: vi.fn().mockResolvedValue(undefined),
+            close: vi.fn(),
+            refresh,
+          };
+        },
+        openApp,
+      );
+      mix.refresh(["app:*"]);
+      expect(refresh).not.toHaveBeenCalled();
+      mix.start();
+      mix.refresh(["app:*"]);
+      expect(refresh).toHaveBeenCalledWith(["app:*"]);
+    } finally {
+      scope.end();
+      screenShareAudioSource.setValue("system");
+      screenShareAudioMix.setValue([]);
+    }
   });
 });
