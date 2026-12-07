@@ -56,4 +56,12 @@ export const useTheme = (): void => {
     }
     rootElement.classList.remove("no-theme");
   }, [previousTheme, requestedTheme, rootElement]);
+
+  // InterCom: the host's own name for its theme ("custom-Lattice Dark", …), on
+  // the root for intercom.css, which gives the call the greys of that theme
+  useLayoutEffect(() => {
+    if (requestedTheme)
+      rootElement.setAttribute("data-host-theme", requestedTheme);
+    else rootElement.removeAttribute("data-host-theme");
+  }, [requestedTheme, rootElement]);
 };

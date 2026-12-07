@@ -103,6 +103,26 @@ describe("useTheme", () => {
     expect(document.body.getAttribute("data-platform")).toBe(platform);
   });
 
+  test("puts the host's name for its theme on the root, for the stylesheets", () => {
+    (useUrlParams as Mock).mockReturnValue({ theme: "custom-InterCom Dark" });
+    renderHook(() => useTheme(), { wrapper });
+
+    expect(originalClassList.add).toHaveBeenCalledWith("cpd-theme-dark");
+    expect(document.body.getAttribute("data-host-theme")).toBe(
+      "custom-InterCom Dark",
+    );
+    // and follows the host when it changes theme
+    act(() =>
+      themeChange$.next({
+        data: { name: "custom-Lattice Dark" },
+        reply: vi.fn(),
+      }),
+    );
+    expect(document.body.getAttribute("data-host-theme")).toBe(
+      "custom-Lattice Dark",
+    );
+  });
+
   test("theme changes in response to host requests", () => {
     renderHook(() => useTheme(), { wrapper });
 

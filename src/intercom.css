@@ -37,16 +37,44 @@ this file gives the upstream look back and a rebase touches one line per rule. *
   --intercom-accent: #6875f5;
 }
 
-/* A near-black dark default, in step with the host's Lattice Dark and its three
-greys: the call sits on the host's base (#0e0e11), a tile is the raised step
-(#17171b) and what is chosen the step above (#212126); the greys are neutral
-rather than blue-tinted */
+/* A near-black dark default, in the greys of the host's dark theme: the call
+sits on the chat's colour, a tile is the raised step and what is chosen the
+selected step; the greys are neutral rather than blue-tinted. The host has two
+dark themes. Lattice Midnight, its default, is the call's default too:
+#070708, #131316, #222227. Lattice Dark, where the host's surfaces step up from
+a darker rail, is said by the theme's name, which the host gives the call as
+its theme (the URL's and the widget API's theme change) and useTheme.ts puts on
+the root as data-host-theme: #0a0a0c, #121215, #232328. The steps are named on
+the root and read by the tokens below, so that an element further in that
+takes the dark theme again still has the host's. */
+:root,
+[data-element-call-root] {
+  --intercom-dark-canvas: #070708;
+  --intercom-dark-tile: #131316;
+  --intercom-dark-chosen: #222227;
+  /* Compound's lowest greys: a message pointed at, a card, what floats */
+  --intercom-dark-gray-100: #0b0b0d;
+  --intercom-dark-gray-200: #0d0d10;
+  --intercom-dark-gray-300: #141417;
+  --intercom-dark-stopgap: rgba(7, 7, 8, 0.9);
+}
+
+[data-element-call-root][data-host-theme="custom-Lattice Dark"] {
+  --intercom-dark-canvas: #0a0a0c;
+  --intercom-dark-tile: #121215;
+  --intercom-dark-chosen: #232328;
+  --intercom-dark-gray-100: #0f0f12;
+  --intercom-dark-gray-200: #121215;
+  --intercom-dark-gray-300: #1d1d22;
+  --intercom-dark-stopgap: rgba(10, 10, 12, 0.9);
+}
+
 .cpd-theme-dark,
 .cpd-theme-dark[class*="cpd-theme-"] {
-  --cpd-color-gray-100: #17171a;
-  --cpd-color-gray-200: #1a1a1e;
-  --cpd-color-gray-300: #1f1f24;
-  --cpd-color-gray-400: #27272d;
+  --cpd-color-gray-100: var(--intercom-dark-gray-100);
+  --cpd-color-gray-200: var(--intercom-dark-gray-200);
+  --cpd-color-gray-300: var(--intercom-dark-gray-300);
+  --cpd-color-gray-400: var(--intercom-dark-chosen);
   --cpd-color-gray-500: #32323a;
   --cpd-color-gray-600: #3d3d45;
   --cpd-color-gray-700: #4c4c55;
@@ -57,17 +85,17 @@ rather than blue-tinted */
   --cpd-color-gray-1200: #c3c3cb;
   --cpd-color-gray-1300: #dcdce1;
   --cpd-color-gray-1400: #f0f0f3;
-  --cpd-color-bg-canvas-default: #0e0e11;
+  --cpd-color-bg-canvas-default: var(--intercom-dark-canvas);
   /* The resting background of menu items and secondary buttons is the
      canvas's in Compound. Left at Compound's blue-tinted dark, every device
      in a menu sat on a lighter band, and the space under a heading and
      between sections showed as dark bands between them. */
-  --cpd-color-bg-action-secondary-rest: #0e0e11;
-  --cpd-color-bg-action-tertiary-rest: #0e0e11;
-  --cpd-color-bg-subtle-secondary: #17171b;
-  --cpd-color-bg-subtle-primary: #212126;
-  --video-tile-background: #17171b;
-  --stopgap-background-85: rgba(14, 14, 17, 0.9);
+  --cpd-color-bg-action-secondary-rest: var(--intercom-dark-canvas);
+  --cpd-color-bg-action-tertiary-rest: var(--intercom-dark-canvas);
+  --cpd-color-bg-subtle-secondary: var(--intercom-dark-tile);
+  --cpd-color-bg-subtle-primary: var(--intercom-dark-chosen);
+  --video-tile-background: var(--intercom-dark-tile);
+  --stopgap-background-85: var(--intercom-dark-stopgap);
 }
 
 /* No decorative page gradient */
