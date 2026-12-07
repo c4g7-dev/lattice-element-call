@@ -110,6 +110,47 @@ describe("createLivekitMediaTrack", () => {
     expect(track.muted$.value).toBe(true);
   });
 
+  it("follows and sets whether a remote publication is subscribed to", () => {
+    const { participant, publication, room, emitter } = fakes();
+    const setSubscribed = vi.fn((subscribed: boolean) => {
+      Object.assign(publication, { isDesired: subscribed });
+      emitter.emit(
+        ParticipantEvent.TrackSubscriptionStatusChanged,
+        publication,
+      );
+    });
+    Object.assign(publication, { isDesired: false, setSubscribed });
+    const track = createLivekitMediaTrack(
+      scope,
+      participant,
+      publication as unknown as TrackPublication,
+      room,
+    );
+    expect(track.subscribed$?.value).toBe(false);
+    track.setSubscribed?.(true);
+    expect(setSubscribed).toHaveBeenCalledWith(true);
+    expect(track.subscribed$?.value).toBe(true);
+    // Asked again for what it has: nothing is sent
+    track.setSubscribed?.(true);
+    expect(setSubscribed).toHaveBeenCalledTimes(1);
+    track.setSubscribed?.(false);
+    expect(track.subscribed$?.value).toBe(false);
+  });
+
+  it("has no subscription control for our own publications", () => {
+    const { participant, publication, room } = fakes();
+    Object.assign(participant, { isLocal: true });
+    Object.assign(publication, { isDesired: true, setSubscribed: vi.fn() });
+    const track = createLivekitMediaTrack(
+      scope,
+      participant,
+      publication as unknown as TrackPublication,
+      room,
+    );
+    expect(track.subscribed$).toBeUndefined();
+    expect(track.setSubscribed).toBeUndefined();
+  });
+
   it("scales a remote member's volume on the participant", () => {
     const { participant, publication, room } = fakes({
       kind: Track.Kind.Audio,

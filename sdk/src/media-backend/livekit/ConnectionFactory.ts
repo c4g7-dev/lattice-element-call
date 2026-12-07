@@ -20,7 +20,7 @@ import { BehaviorSubject, combineLatest, map } from "rxjs";
 
 import { type ResolvedTransport } from "../../api";
 import { type MediaQuality } from "../../config";
-import { type PublishRequest } from "../../media-api";
+import { type MediaSource, type PublishRequest } from "../../media-api";
 import { type Behavior } from "../../reactive/Behavior";
 import { type ObservableScope } from "../../reactive/ObservableScope";
 import {
@@ -108,6 +108,7 @@ export class LivekitConnectionFactory implements ConnectionFactory {
     private readonly audioOutputDeviceId$: Behavior<string | undefined>,
     private readonly keyProvider: BaseKeyProvider | undefined,
     private readonly mediaQuality: MediaQuality | undefined,
+    private readonly optInSources: readonly MediaSource[] = [],
   ) {}
 
   public createConnection(
@@ -137,6 +138,7 @@ export class LivekitConnectionFactory implements ConnectionFactory {
             ),
           ),
         ownMembershipIdentity,
+        optInSources: this.optInSources,
       },
       logger,
     );

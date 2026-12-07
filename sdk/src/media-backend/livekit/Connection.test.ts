@@ -806,3 +806,109 @@ describe("remote track logging", () => {
 //   });
 // });
 // });
+
+describe("opt-in sources", () => {
+  const publication = (
+    source: Track.Source,
+    isDesired = false,
+  ): MockedObject<RemoteTrackPublication> =>
+    vi.mocked<RemoteTrackPublication>({
+      kind: source === Track.Source.Microphone ? "audio" : "video",
+      source,
+      trackSid: `TR_${source}`,
+      isMuted: false,
+      isEncrypted: true,
+      isDesired,
+      setSubscribed: vi.fn(),
+    } as unknown as RemoteTrackPublication);
+
+  function optInConnection(): Connection {
+    setupTest();
+    fakeLivekitRoom.connect.mockResolvedValue(undefined);
+    return new Connection(
+      {
+        ...connectionOpts(),
+        optInSources: ["screenShare", "screenShareAudio"],
+      },
+      logger,
+    );
+  }
+
+  it("joins without subscribing to everything", async () => {
+    const connection = optInConnection();
+    await connection.start();
+    expect(fakeLivekitRoom.connect).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      { autoSubscribe: false },
+    );
+  });
+
+  it("subscribes to every publication but the opt-in ones as they come", () => {
+    optInConnection();
+    const bob = mockRemoteParticipant({ identity: "@bob:example.org:BOB" });
+    const mic = publication(Track.Source.Microphone);
+    const camera = publication(Track.Source.Camera);
+    const screen = publication(Track.Source.ScreenShare);
+    const screenAudio = publication(Track.Source.ScreenShareAudio);
+    for (const pub of [mic, camera, screen, screenAudio])
+      fakeLivekitRoom.emit(RoomEvent.TrackPublished, pub, bob);
+    expect(mic.setSubscribed).toHaveBeenCalledWith(true);
+    expect(camera.setSubscribed).toHaveBeenCalledWith(true);
+    expect(screen.setSubscribed).not.toHaveBeenCalled();
+    expect(screenAudio.setSubscribed).not.toHaveBeenCalled();
+  });
+
+  it("subscribes to what was there on connecting and reconnecting", () => {
+    optInConnection();
+    const mic = publication(Track.Source.Microphone);
+    const already = publication(Track.Source.Camera, true);
+    const screen = publication(Track.Source.ScreenShare);
+    const bob = mockRemoteParticipant({
+      identity: "@bob:example.org:BOB",
+      trackPublications: new Map([
+        ["mic", mic],
+        ["camera", already],
+        ["screen", screen],
+      ]),
+    } as unknown as Partial<RemoteParticipant>);
+    fakeLivekitRoom.remoteParticipants.set(bob.identity, bob);
+
+    fakeLivekitRoom.emit(RoomEvent.Connected);
+    expect(mic.setSubscribed).toHaveBeenCalledTimes(1);
+    // Wanted already: left alone
+    expect(already.setSubscribed).not.toHaveBeenCalled();
+    expect(screen.setSubscribed).not.toHaveBeenCalled();
+
+    fakeLivekitRoom.emit(RoomEvent.Reconnected);
+    expect(mic.setSubscribed).toHaveBeenCalledTimes(2);
+    expect(screen.setSubscribed).not.toHaveBeenCalled();
+  });
+
+  it("stops subscribing when the scope ends", () => {
+    optInConnection();
+    testScope.end();
+    const mic = publication(Track.Source.Microphone);
+    fakeLivekitRoom.emit(
+      RoomEvent.TrackPublished,
+      mic,
+      mockRemoteParticipant({ identity: "@bob:example.org:BOB" }),
+    );
+    expect(mic.setSubscribed).not.toHaveBeenCalled();
+  });
+
+  it("without opt-in sources, leaves subscribing to LiveKit", async () => {
+    setupTest();
+    fakeLivekitRoom.connect.mockResolvedValue(undefined);
+    const connection = new Connection(connectionOpts(), logger);
+    await connection.start();
+    expect(fakeLivekitRoom.connect.mock.calls[0]).toHaveLength(2);
+    const mic = publication(Track.Source.Microphone);
+    fakeLivekitRoom.emit(
+      RoomEvent.TrackPublished,
+      mic,
+      mockRemoteParticipant({ identity: "@bob:example.org:BOB" }),
+    );
+    expect(mic.setSubscribed).not.toHaveBeenCalled();
+  });
+});

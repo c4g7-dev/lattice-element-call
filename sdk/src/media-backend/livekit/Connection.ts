@@ -38,6 +38,8 @@ import {
 } from "./auth";
 import { type Behavior } from "../../reactive/Behavior";
 import { type ObservableScope } from "../../reactive/ObservableScope";
+import { type MediaSource } from "../../media-api";
+import { mediaSources } from "./LivekitMediaTrack";
 import {
   MatrixRTCError,
   InsufficientCapacityError,
@@ -67,6 +69,13 @@ export interface ConnectionOpts {
 
   /** Optional factory to create the LiveKit room, mainly for testing purposes. */
   livekitRoomFactory: () => LivekitRoom;
+  /**
+   * Remote sources received only once a track's `setSubscribed` asks for
+   * them. With any, the room is joined without LiveKit's automatic
+   * subscription, and the connection subscribes every other publication
+   * itself as it appears.
+   */
+  optInSources?: readonly MediaSource[];
 }
 
 export type ConnectionState =
@@ -138,6 +147,7 @@ export class Connection {
   private readonly slotId: string;
   private readonly logger: Logger;
   private readonly ownMembershipIdentity: CallMembershipIdentityParts;
+  private readonly optInSources: ReadonlySet<MediaSource>;
   /**
    * Creates a new connection to a matrix RTC LiveKit backend.
    *
@@ -161,12 +171,14 @@ export class Connection {
     this.transport = transport;
     this.serverName = serverName;
     this.client = client;
+    this.optInSources = new Set(opts.optInSources ?? []);
 
     this.remoteParticipants$ = scope.behavior(
       // Only tracks remote participants
       connectedParticipantsObserver(this.livekitRoom),
     );
     this.logRemoteTrackEvents();
+    if (this.optInSources.size > 0) this.subscribeAllButOptIn();
 
     scope.onEnd(() => {
       this.logger.info(`Connection scope ended, stopping connection`);
@@ -283,6 +295,36 @@ export class Connection {
   }
 
   /**
+   * With automatic subscription off, subscribes every remote publication that
+   * is not of an opt-in source: those published later as they appear, those
+   * already there once connected (the room does not announce what it finds
+   * at the join) and again after a reconnection.
+   */
+  private subscribeAllButOptIn(): void {
+    const room = this.livekitRoom;
+    const subscribe = (pub: RemoteTrackPublication): void => {
+      if (pub.isDesired || this.optInSources.has(mediaSources[pub.source]))
+        return;
+      pub.setSubscribed(true);
+    };
+    const subscribeAll = (): void => {
+      for (const participant of room.remoteParticipants.values())
+        for (const pub of participant.trackPublications.values())
+          subscribe(pub);
+    };
+    room
+      .on(RoomEvent.TrackPublished, subscribe)
+      .on(RoomEvent.Connected, subscribeAll)
+      .on(RoomEvent.Reconnected, subscribeAll);
+    this.scope.onEnd(() => {
+      room
+        .off(RoomEvent.TrackPublished, subscribe)
+        .off(RoomEvent.Connected, subscribeAll)
+        .off(RoomEvent.Reconnected, subscribeAll);
+    });
+  }
+
+  /**
    * Starts the connection.
    *
    * This will:
@@ -384,8 +426,13 @@ export class Connection {
   }
 
   private async connectLivekitRoom(url: string, jwt: string): Promise<void> {
+    // Unchanged without opt-in sources: LiveKit subscribes to everything
+    const connect = async (): Promise<void> =>
+      this.optInSources.size > 0
+        ? this.livekitRoom.connect(url, jwt, { autoSubscribe: false })
+        : this.livekitRoom.connect(url, jwt);
     try {
-      await this.livekitRoom.connect(url, jwt);
+      await connect();
     } catch (e) {
       // Behind a proxy, Firefox fails the first WebSocket to a host after trying
       // it over HTTP/2, so a join that fails on the WebSocket gets a second try.
@@ -396,7 +443,7 @@ export class Connection {
         e.reason === ConnectionErrorReason.WebSocket;
       if (this.stopped || !failedOnFirefoxWebSocket) throw e;
       this.logger.info(`livekitRoom.connect RETRY ${url}`, e);
-      await this.livekitRoom.connect(url, jwt);
+      await connect();
     }
   }
 

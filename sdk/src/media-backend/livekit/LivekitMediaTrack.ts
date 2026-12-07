@@ -208,6 +208,7 @@ export function createLivekitMediaTrack(
       if (!attached.delete(element)) return;
       current?.detach(element);
     },
+    ...remoteSubscription(scope, participant, publication, mediaChanged$),
   };
 
   if (base.kind === "audio")
@@ -294,6 +295,31 @@ export function createLivekitMediaTrack(
         released = true;
         if (--highQualityRequests === 0) applyHighQuality(current, false);
       };
+    },
+  };
+}
+
+/**
+ * Whether a remote publication is wanted, and the control over it; nothing
+ * for our own. Wanted is what the client asked for: the media server may
+ * take a moment to deliver it.
+ */
+function remoteSubscription(
+  scope: ObservableScope,
+  participant: Participant,
+  publication: TrackPublication,
+  mediaChanged$: Observable<unknown>,
+): Pick<MediaTrack, "subscribed$" | "setSubscribed"> {
+  // Only a remote publication can be subscribed to
+  if (participant.isLocal || !("setSubscribed" in publication)) return {};
+  const remote = publication as RemoteTrackPublication;
+  return {
+    subscribed$: scope.behavior(
+      mediaChanged$.pipe(map(() => remote.isDesired)),
+      remote.isDesired,
+    ),
+    setSubscribed: (subscribed) => {
+      if (remote.isDesired !== subscribed) remote.setSubscribed(subscribed);
     },
   };
 }

@@ -26,7 +26,7 @@ import {
 import { type ResolvedTransport, type RTCMember } from "../../api";
 import { type MediaQuality } from "../../config";
 import { MatrixRTCError } from "../../errors";
-import { type MemberMedia } from "../../media-api";
+import { type MediaSource, type MemberMedia } from "../../media-api";
 import { type Behavior } from "../../reactive/Behavior";
 import {
   Epoch,
@@ -76,6 +76,8 @@ export interface LivekitBackendOptions {
     "getOpenIdToken" | "getLivekitToken" | "delegateDelayedLeave" | "baseUrl"
   >;
   mediaQuality?: MediaQuality;
+  /** Remote sources received only on request; see `RTCParticipationOptions`. */
+  optInSources?: readonly MediaSource[];
 }
 
 /**
@@ -95,7 +97,7 @@ export function createLivekitBackend(
     timings,
     logger: parentLogger,
   }: MediaBackendContext,
-  { client, mediaQuality }: LivekitBackendOptions,
+  { client, mediaQuality, optInSources = [] }: LivekitBackendOptions,
 ): MediaBackend {
   const logger = parentLogger.getChild("[LivekitBackend]");
   const [publish, media] = Array.isArray(requestsOrMedia)
@@ -115,6 +117,7 @@ export function createLivekitBackend(
     audioOutputDeviceId$,
     keyProvider,
     mediaQuality,
+    optInSources,
   );
 
   // A new map, in a scope of its own, whenever the local transport changes:
