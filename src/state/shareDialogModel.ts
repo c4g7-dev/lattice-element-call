@@ -6,15 +6,19 @@ Please see LICENSE in the repository root for full details.
 */
 
 import { type ShareSink } from "../HostBridge";
+import { type ShareApp } from "../shareCaptureHost";
 import {
   type ScreenSharePreset,
   type ShareAudioMixSource,
 } from "../settings/settings";
 import { screenSharePresets } from "./screenShareOptions";
 import {
+  appChoice,
+  appOfChoice,
   type ShareAudioMode,
   sinkChoice,
   sinkOfChoice,
+  WINDOW_APP_CHOICE,
 } from "./shareAudioSink";
 import { type SharePlatform } from "./quickShare";
 
@@ -27,6 +31,8 @@ export interface NamedDevice {
 export type ShareSourceGroupId =
   /** Outputs, with the applications playing into each */
   | "outputs"
+  /** Apps with windows, the shared window's first (Windows) */
+  | "apps"
   /** Inputs set up to carry an output's sound */
   | "share-inputs"
   /** Microphones and other inputs */
@@ -37,8 +43,10 @@ export type ShareSourceGroupId =
 export interface ShareSourceRow {
   id: string;
   label: string;
-  /** What plays into an output right now. */
+  /** What plays into an output right now; an app's windows. */
   apps: string[];
+  /** An app's icon, a PNG data URL. */
+  icon?: string;
   /** Whether the call itself plays into it: sharing it sends the call back. */
   ownPlayback: boolean;
   selected: boolean;
@@ -55,6 +63,13 @@ export interface ShareSourceGroup {
 interface SourceInputs {
   /** null where the host has no outputs to offer */
   sinks: ShareSink[] | null;
+  /** null where the host has no apps to offer (all but Windows) */
+  apps?: ShareApp[] | null;
+  /**
+   * The row of the shared window's app, where apps are offered: what it is
+   * called, and what it is now.
+   */
+  windowApp?: { label: string; detail: string };
   shareInputs: NamedDevice[];
   audioInputs: NamedDevice[];
   mix: ShareAudioMixSource[];
@@ -69,6 +84,8 @@ interface SourceInputs {
  */
 export function shareSourceGroups({
   sinks,
+  apps,
+  windowApp,
   shareInputs,
   audioInputs,
   mix,
@@ -80,6 +97,7 @@ export function shareSourceGroups({
     label: string,
     apps: string[] = [],
     ownPlayback = false,
+    icon?: string,
   ): ShareSourceRow => {
     const source = picked.get(id);
     return {
@@ -87,6 +105,7 @@ export function shareSourceGroups({
       label,
       apps,
       ownPlayback,
+      ...(icon !== undefined && { icon }),
       selected: source !== undefined,
       percent: Math.round((source?.gain ?? 1) * 100),
       muted: source?.muted ?? false,
@@ -95,6 +114,17 @@ export function shareSourceGroups({
   const outputs = (sinks ?? []).map((sink) =>
     row(sinkChoice(sink.name), sink.description, sink.apps, sink.ownPlayback),
   );
+  const appRows =
+    apps === null || apps === undefined
+      ? []
+      : [
+          ...(windowApp
+            ? [row(WINDOW_APP_CHOICE, windowApp.label, [windowApp.detail])]
+            : []),
+          ...apps.map((app) =>
+            row(appChoice(app.key), app.name, app.windows, false, app.icon),
+          ),
+        ];
   // An input that carries the sound of a listed output is that output
   const carried = new Set((sinks ?? []).map((sink) => sink.source));
   const share = shareInputs
@@ -104,12 +134,21 @@ export function shareSourceGroups({
     // The default device is one of the others under another name
     .filter((d) => d.id !== "" && d.id !== "default")
     .map((d) => row(d.id, d.label));
-  const known = new Set([...outputs, ...share, ...inputs].map((r) => r.id));
+  const known = new Set(
+    [...outputs, ...appRows, ...share, ...inputs].map((r) => r.id),
+  );
+  const goneLabel = (id: string): string => {
+    const app = appOfChoice(id);
+    if (app !== undefined && id !== WINDOW_APP_CHOICE)
+      return app.replace(/\.exe$/i, "");
+    return sinkOfChoice(id) ?? unavailableLabel;
+  };
   const gone = mix
     .filter((s) => !known.has(s.id))
-    .map((s) => row(s.id, sinkOfChoice(s.id) ?? unavailableLabel));
+    .map((s) => row(s.id, goneLabel(s.id)));
   const groups: ShareSourceGroup[] = [
     { id: "outputs", rows: outputs },
+    { id: "apps", rows: appRows },
     { id: "share-inputs", rows: share },
     { id: "inputs", rows: inputs },
     { id: "gone", rows: gone },

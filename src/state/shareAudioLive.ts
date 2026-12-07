@@ -19,8 +19,10 @@ import { shareAudioModes } from "./shareDialogModel";
 export interface ShareAudioSupport {
   platform: SharePlatform;
   systemAudio: SystemAudioSupport;
-  /** Whether single outputs (apps) are offered, or only input devices. */
+  /** Whether single outputs or apps are offered, or only input devices. */
   appAudio: boolean;
+  /** Why they are not, where it is the system's version (Windows before 10 2004). */
+  appAudioReason?: "os-version";
 }
 
 /**

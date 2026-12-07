@@ -52,6 +52,7 @@ import {
   startingShareAudio,
 } from "./shareAudioLive";
 import { shareAudioMode } from "./shareAudioSink";
+import { inCaptureTurn } from "./shareAppAudio";
 
 /** The share that is on, as its controls show it. */
 export interface LiveShareState {
@@ -103,6 +104,8 @@ interface LiveShareOptions {
    * limits, which LiveKit puts back to the ones it was published with.
    */
   sourceChanged: Subject<void>;
+  /** Told after the share shows another window or screen (not after a turn). */
+  onSourceSwapped?: () => void;
   /** Whether this browser can turn frames; replaced in tests. */
   canRotate?: () => boolean;
   makeProcessor?: (rotation: ShareRotation) => RotationProcessor;
@@ -121,6 +124,7 @@ export function createLiveShare(
     host,
     changeSource,
     sourceChanged,
+    onSourceSwapped,
     canRotate = canRotateVideo,
     makeProcessor = createRotationProcessor,
   }: LiveShareOptions,
@@ -208,6 +212,7 @@ export function createLiveShare(
         await changeSource();
         diag("screen_share_source_changed", {});
         sourceChanged.next();
+        onSourceSwapped?.();
         update({ changing: false });
         await resolve();
       } catch (e) {
@@ -341,10 +346,15 @@ export function createLiveShareAudio(
               throw new Error("The share's audio mix could not be made");
             await setAudio({ kind: "track", track });
           } else {
-            // Only with the host's word that it answers without its picker
-            if (!(await host?.prepareSystemAudio()))
-              throw new Error("The host cannot capture the system's sound now");
-            await setAudio({ kind: "system" });
+            // Only with the host's word that it answers without its picker;
+            // the grant it arms is the next capture's, so none other between
+            await inCaptureTurn(async () => {
+              if (!(await host?.prepareSystemAudio()))
+                throw new Error(
+                  "The host cannot capture the system's sound now",
+                );
+              await setAudio({ kind: "system" });
+            });
             endMix();
           }
           if (now !== null) set(afterLiveShareAudioStep(now, step));

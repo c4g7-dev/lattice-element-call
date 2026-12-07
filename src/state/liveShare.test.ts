@@ -85,6 +85,7 @@ describe("the controls of the share that is on", () => {
     host: ShareCaptureHost;
     changeSource: ReturnType<typeof vi.fn>;
     changed: ReturnType<typeof vi.fn>;
+    swapped: ReturnType<typeof vi.fn>;
   } {
     const screenShare$ = new BehaviorSubject<LocalVideoMediaTrack | undefined>(
       undefined,
@@ -93,16 +94,18 @@ describe("the controls of the share that is on", () => {
     const changeSource = vi.fn().mockResolvedValue(undefined);
     const sourceChanged = new Subject<void>();
     const changed = vi.fn();
+    const swapped = vi.fn();
     sourceChanged.subscribe(changed);
     createLiveShare(scope, {
       screenShare$,
       host,
       changeSource,
       sourceChanged,
+      onSourceSwapped: swapped,
       canRotate: () => true,
       makeProcessor: fakeProcessor,
     });
-    return { screenShare$, host, changeSource, changed };
+    return { screenShare$, host, changeSource, changed, swapped };
   }
 
   it("are there only while a share is on", async () => {
@@ -202,7 +205,7 @@ describe("the controls of the share that is on", () => {
   });
 
   it("share another source in place of the one shared, then find out its turn", async () => {
-    const { screenShare$, host, changeSource, changed } = setUp();
+    const { screenShare$, host, changeSource, changed, swapped } = setUp();
     screenShare$.next(fakeTrack());
     await flush();
     // Turned once already, which its encoding limits follow
@@ -212,12 +215,14 @@ describe("the controls of the share that is on", () => {
     await flush();
     expect(changeSource).toHaveBeenCalledTimes(1);
     expect(changed).toHaveBeenCalledTimes(2);
+    // Told once, for the shared window's app (Windows) to follow
+    expect(swapped).toHaveBeenCalledTimes(1);
     expect(host.sharedSource).toHaveBeenCalledTimes(2);
     expect(liveShare$.value).toMatchObject({ changing: false, error: null });
   });
 
   it("change nothing where the picker is closed", async () => {
-    const { screenShare$, changeSource, changed } = setUp();
+    const { screenShare$, changeSource, changed, swapped } = setUp();
     changeSource.mockRejectedValue(
       new DOMException("Permission denied", "NotAllowedError"),
     );
@@ -227,6 +232,7 @@ describe("the controls of the share that is on", () => {
     liveShare$.value!.changeSource();
     await flush();
     expect(changed).not.toHaveBeenCalled();
+    expect(swapped).not.toHaveBeenCalled();
     expect(liveShare$.value).toMatchObject({ changing: false, error: null });
   });
 

@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createWidgetShareCapture,
   parseCapabilities,
+  parseShareApps,
   parseSharedSource,
 } from "./shareCaptureHost";
 
@@ -98,5 +99,121 @@ describe("the host's share capture", () => {
     );
     await expect(silent.capabilities()).resolves.toBeUndefined();
     await expect(silent.prepareSystemAudio()).resolves.toBe(false);
+  });
+});
+
+describe("the host's apps (Windows)", () => {
+  it("reads why single apps cannot be picked, where it is the system's version", () => {
+    expect(
+      parseCapabilities({
+        platform: "windows",
+        systemAudio: "live",
+        appAudio: false,
+        appAudioReason: "os-version",
+      }),
+    ).toEqual({
+      platform: "windows",
+      systemAudio: "live",
+      appAudio: false,
+      appAudioReason: "os-version",
+    });
+    expect(
+      parseCapabilities({
+        platform: "windows",
+        systemAudio: "live",
+        appAudio: true,
+        appAudioReason: "because",
+      }),
+    ).toEqual({ platform: "windows", systemAudio: "live", appAudio: true });
+  });
+
+  it("trusts the list only as far as its shape goes: program files, each once, icons as PNG data", () => {
+    const png = "data:image/png;base64,iVBORw0KGgo=";
+    expect(
+      parseShareApps([
+        {
+          key: "tunebox.exe",
+          name: "Tunebox",
+          windows: ["Song", 7],
+          icon: png,
+        },
+        { key: "tunebox.exe", name: "Twice" },
+        { key: "C:\\Apps\\evil.exe", name: "Path" },
+        { key: "*", name: "Pattern" },
+        {
+          key: "notes.exe",
+          windows: "Notes",
+          icon: "https://example.org/x.png",
+        },
+        { key: "big.exe", name: "Big", icon: png + "A".repeat(70_000) },
+        null,
+        "starcourier.exe",
+      ]),
+    ).toEqual([
+      { key: "tunebox.exe", name: "Tunebox", windows: ["Song"], icon: png },
+      { key: "notes.exe", name: "notes", windows: [] },
+      { key: "big.exe", name: "Big", windows: [] },
+    ]);
+    expect(parseShareApps({ apps: [] })).toEqual([]);
+  });
+
+  it("lists and arms over the widget API, naming the app and nothing else", async () => {
+    const send = vi.fn(async (data: { op?: unknown; app?: unknown }) => {
+      if (data.op === "list_apps")
+        return Promise.resolve({
+          supported: true,
+          apps: [{ key: "tunebox.exe", name: "Tunebox", windows: [] }],
+        });
+      if (data.op === "arm_app_audio")
+        return Promise.resolve(
+          data.app === "tunebox.exe"
+            ? { armed: true }
+            : data.app === "*"
+              ? { armed: false, reason: "no-window" }
+              : { armed: false, reason: "made-up" },
+        );
+      return Promise.reject(new Error("unknown action"));
+    });
+    const host = createWidgetShareCapture(send);
+    await expect(host.listApps!()).resolves.toEqual({
+      supported: true,
+      apps: [{ key: "tunebox.exe", name: "Tunebox", windows: [] }],
+    });
+    await expect(host.prepareAppAudio!("tunebox.exe")).resolves.toEqual({
+      armed: true,
+    });
+    expect(send).toHaveBeenLastCalledWith({
+      op: "arm_app_audio",
+      app: "tunebox.exe",
+    });
+    await expect(host.prepareAppAudio!("*")).resolves.toEqual({
+      armed: false,
+      reason: "no-window",
+    });
+    await expect(host.prepareAppAudio!("other.exe")).resolves.toEqual({
+      armed: false,
+      reason: "unsupported",
+    });
+  });
+
+  it("takes a host from before single apps as having none", async () => {
+    const old = createWidgetShareCapture(async () =>
+      Promise.reject(new Error("no such action")),
+    );
+    await expect(old.listApps!()).resolves.toEqual({
+      supported: false,
+      apps: [],
+    });
+    await expect(old.prepareAppAudio!("tunebox.exe")).resolves.toEqual({
+      armed: false,
+      reason: "unsupported",
+    });
+    const unsupported = createWidgetShareCapture(async () =>
+      Promise.resolve({ supported: false, apps: [{ key: "a.exe" }] }),
+    );
+    await expect(unsupported.listApps!()).resolves.toEqual({
+      supported: false,
+      apps: [],
+    });
   });
 });

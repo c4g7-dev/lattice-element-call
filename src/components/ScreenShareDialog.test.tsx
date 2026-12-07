@@ -33,6 +33,7 @@ import {
 import { type LiveShareControls, liveShare$ } from "../state/liveShare";
 import { setServerShareBudget } from "../state/egressBudget";
 import { MediaDevicesContext } from "../MediaDevicesContext";
+import { type ShareApp, type ShareCaptureHost } from "../shareCaptureHost";
 import { mockMediaDevices } from "../utils/test";
 import { constant } from "../state/Behavior";
 
@@ -547,6 +548,179 @@ describe("the Edit stream dialog", () => {
       "Window: Notes",
     );
     expect(screen.queryByTestId("share_rotation")).toBeNull();
+  });
+});
+
+describe("single apps on Windows", () => {
+  const icon = "data:image/png;base64,iVBORw0KGgo=";
+  const apps: ShareApp[] = [
+    { key: "tunebox.exe", name: "Tunebox", windows: ["Song - Tunebox"], icon },
+    { key: "starcourier.exe", name: "StarCourier", windows: ["Star Courier"] },
+  ];
+  function capture(listed: ShareApp[] | null = apps): ShareCaptureHost {
+    return {
+      capabilities: vi.fn(),
+      prepareSystemAudio: vi.fn(),
+      sharedSource: vi.fn(),
+      ...(listed !== null && {
+        listApps: vi.fn().mockResolvedValue({ supported: true, apps: listed }),
+        prepareAppAudio: vi.fn(),
+      }),
+    };
+  }
+  function renderWindows(shareCapture: ShareCaptureHost, live = false): void {
+    const wrap = (children: ReactNode): ReactNode => (
+      <TooltipProvider>
+        <MediaDevicesContext value={devices}>
+          <HostBridgeProvider value={{ ...nullHostBridge, shareCapture }}>
+            {children}
+          </HostBridgeProvider>
+        </MediaDevicesContext>
+      </TooltipProvider>
+    );
+    render(
+      wrap(
+        live ? (
+          <EditStreamDialog open={true} onDismiss={vi.fn()} />
+        ) : (
+          <ScreenShareDialog
+            open={true}
+            onDismiss={vi.fn()}
+            onShare={vi.fn()}
+          />
+        ),
+      ),
+    );
+  }
+  beforeEach(() => {
+    screenShareAudioSource.setValue("system");
+    screenShareAudioMix.setValue([]);
+    shareCaptureCapabilities$.next({
+      platform: "windows",
+      systemAudio: "live",
+      appAudio: true,
+    });
+  });
+  afterEach(() => {
+    screenShareAudioSource.setValue("system");
+    screenShareAudioMix.setValue([]);
+    shareAudioMixStatus$.next({});
+    shareCaptureCapabilities$.next(undefined);
+    liveShareAudio$.next(null);
+    liveShare$.next(null);
+  });
+
+  it("lists the apps with their icons and windows, the shared window's app first and ticked", async () => {
+    const user = userEvent.setup();
+    renderWindows(capture());
+    await user.click(screen.getByRole("radio", { name: "Chosen sources" }));
+    const group = await screen.findByTestId("screenshare_audio_group_apps");
+    expect(group).toHaveTextContent("Apps");
+    await waitFor(() => expect(group).toHaveTextContent("Tunebox"));
+    const boxes = Array.from(
+      group.querySelectorAll<HTMLInputElement>("input[type=checkbox]"),
+    );
+    expect(boxes.map((b) => b.closest("label")?.textContent)).toEqual([
+      expect.stringMatching(/^App of the shared window/),
+      "TuneboxSong - Tunebox",
+      "StarCourierStar Courier",
+    ]);
+    expect(boxes.map((b) => b.checked)).toEqual([true, false, false]);
+    expect(group.querySelector("img")).toHaveAttribute("src", icon);
+    expect(screen.getByTestId("screenshare_audio_hint")).toHaveTextContent(
+      /Each app is heard with the programs it starts/,
+    );
+    expect(screenShareAudioMix.getValue()).toEqual([
+      { id: "app:*", gain: 1, muted: false },
+    ]);
+
+    await user.click(screen.getByRole("checkbox", { name: /^Tunebox/ }));
+    expect(screenShareAudioMix.getValue()).toEqual([
+      { id: "app:*", gain: 1, muted: false },
+      { id: "app:tunebox.exe", gain: 1, muted: false },
+    ]);
+    expect(screenShareAudioSource.getValue()).toBe("mix");
+  });
+
+  it("keeps a mix that was chosen before, without adding the shared window's app", async () => {
+    screenShareAudioMix.setValue([
+      { id: "app:starcourier.exe", gain: 0.5, muted: false },
+    ]);
+    const user = userEvent.setup();
+    renderWindows(capture());
+    await user.click(screen.getByRole("radio", { name: "Chosen sources" }));
+    await screen.findByTestId("screenshare_audio_group_apps");
+    expect(screenShareAudioMix.getValue()).toEqual([
+      { id: "app:starcourier.exe", gain: 0.5, muted: false },
+    ]);
+  });
+
+  it("says that single apps need a newer Windows, and offers the inputs", async () => {
+    shareCaptureCapabilities$.next({
+      platform: "windows",
+      systemAudio: "live",
+      appAudio: false,
+      appAudioReason: "os-version",
+    });
+    const user = userEvent.setup();
+    renderWindows(capture());
+    await user.click(screen.getByRole("radio", { name: "Chosen sources" }));
+    expect(screen.getByTestId("screenshare_audio_hint")).toHaveTextContent(
+      /Single apps need Windows 10 version 2004 or later/,
+    );
+    expect(screen.queryByTestId("screenshare_audio_group_apps")).toBeNull();
+    expect(screenShareAudioMix.getValue()).toEqual([]);
+  });
+
+  it("says what the shared window's app is while a window is shared, and that a screen has none", async () => {
+    screenShareAudioSource.setValue("mix");
+    screenShareAudioMix.setValue([{ id: "app:*", gain: 1, muted: false }]);
+    liveShareAudio$.next("mix");
+    const share = {
+      canRotate: false,
+      rotation: 0,
+      detected: { rotation: 0, via: "display" },
+      chosen: false,
+      changing: false,
+      error: null,
+      changeSource: vi.fn(),
+      setRotation: vi.fn(),
+    } as unknown as LiveShareControls;
+    liveShare$.next({
+      ...share,
+      source: { kind: "window", name: "Notes", displays: [] },
+    });
+    renderWindows(capture(), true);
+    const group = await screen.findByTestId("screenshare_audio_group_apps");
+    expect(group).toHaveTextContent("Now: Notes");
+
+    liveShare$.next({
+      ...share,
+      source: { kind: "screen", name: "Screen 1", displays: [] },
+    } as LiveShareControls);
+    shareAudioMixStatus$.next({ "app:*": "inactive" });
+    await waitFor(() =>
+      expect(group).toHaveTextContent(
+        "Nothing to hear while a screen is shared",
+      ),
+    );
+    expect(
+      screen
+        .getByRole("checkbox", { name: /^App of the shared window/ })
+        .closest("[data-status]"),
+    ).toHaveAttribute("data-status", "inactive");
+    // Nothing failed: no hint to retry
+    expect(screen.getByTestId("screenshare_audio_hint")).not.toHaveTextContent(
+      /could not be opened/,
+    );
+  });
+
+  it("offers no apps where the desktop app is from before them", async () => {
+    const user = userEvent.setup();
+    renderWindows(capture(null));
+    await user.click(screen.getByRole("radio", { name: "Chosen sources" }));
+    expect(screen.queryByTestId("screenshare_audio_group_apps")).toBeNull();
+    expect(screenShareAudioMix.getValue()).toEqual([]);
   });
 });
 

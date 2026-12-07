@@ -7,6 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import { type ShareAudioHost, type ShareSink } from "../HostBridge";
 import { type ShareAudioMixSource } from "../settings/settings";
+import { SHARED_WINDOW_APP } from "../shareCaptureHost";
 
 /**
  * How the share audio setting says "what plays into this output": the prefix
@@ -68,6 +69,34 @@ export function shareAudioMix(
   if (shareAudioMode(choice) !== "mix") return [];
   if (choice !== "mix") return [{ id: choice, gain: 1, muted: false }];
   return sanitizeMix(mix);
+}
+
+/**
+ * How the share audio setting says "this app's sound" (Windows): the prefix
+ * and the app's key (its program file). The process is only found when it
+ * is shared, so it is the app that is remembered.
+ */
+export const APP_CHOICE_PREFIX = "app:";
+
+/** The app of the window that is shared, whichever that is. */
+export const WINDOW_APP_CHOICE = APP_CHOICE_PREFIX + SHARED_WINDOW_APP;
+
+export function appChoice(key: string): string {
+  return APP_CHOICE_PREFIX + key;
+}
+
+/** The app a share audio choice names, `*` for the shared window's, if it names one. */
+export function appOfChoice(choice: string): string | undefined {
+  return choice.startsWith(APP_CHOICE_PREFIX) &&
+    choice.length > APP_CHOICE_PREFIX.length
+    ? choice.slice(APP_CHOICE_PREFIX.length)
+    : undefined;
+}
+
+/** What kind of source a mix source is, as the diagnostics name it. */
+export function mixSourceKind(id: string): "sink" | "app" | "device" {
+  if (sinkOfChoice(id) !== undefined) return "sink";
+  return appOfChoice(id) !== undefined ? "app" : "device";
 }
 
 export function sinkChoice(sinkName: string): string {

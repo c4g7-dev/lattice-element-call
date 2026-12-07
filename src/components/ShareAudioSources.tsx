@@ -24,13 +24,17 @@ import {
 } from "../settings/settings";
 import { type ShareSink, useHostBridge } from "../HostBridge";
 import {
+  mixSourceKind,
   sanitizeMix,
   shareAudioMix,
   shareAudioMode,
   type ShareAudioMode,
   sinkChoice,
   sinkOfChoice,
+  WINDOW_APP_CHOICE,
 } from "../state/shareAudioSink";
+import { type ShareApp } from "../shareCaptureHost";
+import { liveShare$ } from "../state/liveShare";
 import { shareAudioMixStatus$ } from "../state/shareAudioMixer";
 import { diag } from "../diagnostics/diag";
 import { type DeviceLabel } from "../state/MediaDevices";
@@ -100,6 +104,67 @@ export function useShareSinks(): ShareSink[] | null {
   return sinks;
 }
 
+/**
+ * The apps whose sound the host can share on their own (Windows), with their
+ * windows: asked again every few seconds, as they come and go. None until
+ * the host answered; null where the host has none to offer.
+ */
+export function useShareApps(support: ShareAudioSupport): ShareApp[] | null {
+  const shareCapture = useHostBridge().shareCapture;
+  const wanted =
+    support.platform === "windows" &&
+    support.appAudio &&
+    shareCapture?.listApps !== undefined;
+  const [apps, setApps] = useState<ShareApp[] | null>(null);
+  useEffect(() => {
+    const list = shareCapture?.listApps?.bind(shareCapture);
+    if (!wanted || list === undefined) return;
+    let over = false;
+    let reported = false;
+    const refresh = (): void => {
+      void list().then(({ supported, apps }) => {
+        if (over) return;
+        setApps(supported ? apps : null);
+        if (!reported) {
+          reported = true;
+          diag("share_audio_apps", { supported, count: apps.length });
+        }
+      });
+    };
+    refresh();
+    const timer = setInterval(refresh, 4000);
+    return (): void => {
+      over = true;
+      clearInterval(timer);
+    };
+  }, [shareCapture, wanted]);
+  return wanted ? (apps ?? []) : null;
+}
+
+/**
+ * The row of the shared window's app, where apps are offered: what it is now
+ * while a share is on, else what it will be.
+ */
+export function useWindowAppRow(live: boolean): {
+  label: string;
+  detail: string;
+} {
+  const { t } = useTranslation();
+  const share = useBehavior(liveShare$);
+  const source = live ? share?.source : undefined;
+  const detail =
+    source?.kind === "window"
+      ? source.name !== ""
+        ? t("screen_share_options.audio_window_app_now", {
+            name: source.name,
+          })
+        : t("screen_share_options.audio_window_app_hint")
+      : source?.kind === "screen"
+        ? t("screen_share_options.audio_window_app_screen")
+        : t("screen_share_options.audio_window_app_hint");
+  return { label: t("screen_share_options.audio_window_app"), detail };
+}
+
 /** What a share's audio can be here: what the host said, else the browser's. */
 export function useShareAudioSupport(): ShareAudioSupport {
   const caps = useBehavior(shareCaptureCapabilities$);
@@ -152,6 +217,10 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
   const now = useBehavior(liveShareAudio$);
   const liveFailure = useBehavior(liveShareAudioError$);
   const sinks = useShareSinks();
+  // Windows: single apps, the shared window's first even before the list came
+  const apps = useShareApps(support);
+  const appsHere = apps !== null;
+  const windowApp = useWindowAppRow(live);
   const { shareInputs, audioInputs } = useShareDevices();
   const [query, setQuery] = useState("");
 
@@ -170,6 +239,9 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
 
   const setMode = (value: ShareAudioMode): void => {
     diag("share_audio_choice", { mode: value, live });
+    // Where apps can be picked, a first mix is the shared window's app
+    if (value === "mix" && appsHere && sanitizeMix(storedMix).length === 0)
+      setStoredMix([{ id: WINDOW_APP_CHOICE, gain: 1, muted: false }]);
     setChoice(value);
   };
   const setMix = (next: ShareAudioMixSource[]): void => {
@@ -180,7 +252,7 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
   const toggle = (sourceId: string, on: boolean): void => {
     const sink = sinkOfChoice(sourceId);
     diag("share_audio_choice", {
-      kind: sink !== undefined ? "sink" : "device",
+      kind: mixSourceKind(sourceId),
       sink,
       selected: on,
       live,
@@ -195,6 +267,8 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
 
   const groups = shareSourceGroups({
     sinks,
+    apps,
+    windowApp,
     shareInputs,
     audioInputs,
     mix,
@@ -226,9 +300,14 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
               ? t("screen_share_options.audio_system_whole_hint")
               : t("screen_share_options.audio_system_hint")
           : mode === "mix"
-            ? support.appAudio
-              ? t("screen_share_options.audio_mix_hint")
-              : t("screen_share_options.audio_mix_inputs_hint")
+            ? appsHere
+              ? t("screen_share_options.audio_mix_apps_hint")
+              : support.platform === "windows" &&
+                  support.appAudioReason === "os-version"
+                ? t("screen_share_options.audio_mix_old_windows_hint")
+                : support.appAudio
+                  ? t("screen_share_options.audio_mix_hint")
+                  : t("screen_share_options.audio_mix_inputs_hint")
             : t("screen_share_options.audio_none_hint");
   const offered = offeredShareAudioModes(support);
   // The system's sound that only a new share brings: said in one sentence,
@@ -248,6 +327,7 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
   };
   const groupLabels: Record<ShareSourceGroupId, string> = {
     outputs: t("screen_share_options.audio_sinks"),
+    apps: t("screen_share_options.audio_apps"),
     "share-inputs": t("screen_share_options.audio_share_sources"),
     inputs: t("screen_share_options.audio_inputs"),
     gone: t("screen_share_options.audio_gone"),
@@ -359,6 +439,18 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
                         checked={row.selected}
                         onChange={(e) => toggle(row.id, e.target.checked)}
                       />
+                      {group.id === "apps" &&
+                        (row.icon !== undefined ? (
+                          <img
+                            className={styles.icon}
+                            src={row.icon}
+                            alt=""
+                            width={20}
+                            height={20}
+                          />
+                        ) : (
+                          <span className={styles.icon} aria-hidden />
+                        ))}
                       <span className={styles.text}>
                         <span className={styles.title}>
                           {row.label}

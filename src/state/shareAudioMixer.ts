@@ -16,6 +16,8 @@ import {
 } from "../settings/settings";
 import { describeError, diag } from "../diagnostics/diag";
 import {
+  appOfChoice,
+  mixSourceKind,
   prepareSinkDevice,
   sanitizeMix,
   shareAudioMix,
@@ -23,8 +25,13 @@ import {
   sinkOfChoice,
 } from "./shareAudioSink";
 import { type ObservableScope } from "./ObservableScope";
+import { AppAudioRefused } from "./shareAppAudio";
 
-export type MixSourceStatus = "opening" | "live" | "failed";
+/**
+ * How a source of the mix is doing; `inactive` is the shared window's app
+ * while a screen is shared: nothing to hear, and no failure.
+ */
+export type MixSourceStatus = "opening" | "live" | "failed" | "inactive";
 
 /**
  * How each source of the share that is on is doing, by its id; empty while
@@ -55,6 +62,11 @@ interface MixerOptions {
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   /** Finds the device the host made of a sink; replaced in tests. */
   prepareSink?: (host: ShareAudioHost, sinkName: string) => Promise<string>;
+  /**
+   * Captures one app's sound, for the `app:<key>` sources (Windows); see
+   * `openAppAudio`. Absent where the host cannot.
+   */
+  openApp?: (app: string, signal: AbortSignal) => Promise<MediaStream>;
 }
 
 interface LiveSource {
@@ -82,7 +94,10 @@ export class ShareAudioMixer {
 
   private readonly live = new Map<string, LiveSource>();
   private readonly failed = new Set<string>();
+  private readonly inactive = new Set<string>();
   private readonly opening = new Set<string>();
+  /** Aborts what is still waiting to be opened when the mix ends. */
+  private readonly ending = new AbortController();
   private wanted = new Map<string, ShareAudioMixSource>();
   private closed = false;
   private queue: Promise<void> = Promise.resolve();
@@ -110,6 +125,7 @@ export class ShareAudioMixer {
     const status: Record<string, MixSourceStatus> = {};
     for (const id of this.opening) status[id] = "opening";
     for (const id of this.failed) status[id] = "failed";
+    for (const id of this.inactive) status[id] = "inactive";
     for (const id of this.live.keys()) status[id] = "live";
     shareAudioMixStatus$.next(status);
   }
@@ -147,9 +163,15 @@ export class ShareAudioMixer {
       if (!this.wanted.has(id)) this.remove(id, "removed");
     for (const id of this.failed)
       if (!this.wanted.has(id)) this.failed.delete(id);
+    for (const id of this.inactive)
+      if (!this.wanted.has(id)) this.inactive.delete(id);
 
     const toOpen = [...this.wanted.keys()].filter(
-      (id) => !this.live.has(id) && !this.failed.has(id),
+      (id) =>
+        !this.live.has(id) &&
+        !this.failed.has(id) &&
+        !this.inactive.has(id) &&
+        !this.opening.has(id),
     );
     for (const id of toOpen) this.opening.add(id);
     this.publishStatus();
@@ -158,25 +180,58 @@ export class ShareAudioMixer {
     this.publishStatus();
   }
 
+  /**
+   * Opens these sources anew where they are in the mix: the shared window's
+   * app once another window is shared, say. In turn with the other changes,
+   * so that one still being opened is opened again after it.
+   */
+  public async refresh(ids: string[]): Promise<void> {
+    const run = async (): Promise<void> => {
+      if (this.closed) return;
+      for (const id of ids) {
+        this.remove(id, "refreshed");
+        this.failed.delete(id);
+        this.inactive.delete(id);
+      }
+      await this.reconcile();
+    };
+    this.queue = this.queue.then(run, run);
+    return this.queue;
+  }
+
+  /** Opens what a source is: an app's capture, or a device (made of a sink by the host). */
+  private async capture(id: string): Promise<MediaStream> {
+    const app = appOfChoice(id);
+    if (app !== undefined) {
+      if (this.options.openApp === undefined)
+        throw new Error("The host cannot share an app's sound");
+      return this.options.openApp(app, this.ending.signal);
+    }
+    let deviceId = id;
+    const sink = sinkOfChoice(id);
+    if (sink !== undefined) {
+      if (this.options.host === undefined)
+        throw new Error("The host cannot share an output's audio");
+      deviceId = await (this.options.prepareSink ?? prepareSinkDevice)(
+        this.options.host,
+        sink,
+      );
+    }
+    return (
+      this.options.getUserMedia ??
+      (async (c): Promise<MediaStream> =>
+        navigator.mediaDevices.getUserMedia(c))
+    )({ audio: mixSourceConstraints(deviceId) });
+  }
+
   private async open(id: string): Promise<void> {
     const sink = sinkOfChoice(id);
-    const kind = sink !== undefined ? "sink" : "device";
+    const kind = mixSourceKind(id);
+    // Which app is the user's business: only whether it is the shared window's
+    const window = kind === "app" ? appOfChoice(id) === "*" : undefined;
     let stream: MediaStream | undefined;
     try {
-      let deviceId = id;
-      if (sink !== undefined) {
-        if (this.options.host === undefined)
-          throw new Error("The host cannot share an output's audio");
-        deviceId = await (this.options.prepareSink ?? prepareSinkDevice)(
-          this.options.host,
-          sink,
-        );
-      }
-      stream = await (
-        this.options.getUserMedia ??
-        (async (c): Promise<MediaStream> =>
-          navigator.mediaDevices.getUserMedia(c))
-      )({ audio: mixSourceConstraints(deviceId) });
+      stream = await this.capture(id);
       // Taken out again, or the share ended, while it was being opened
       if (this.closed || !this.wanted.has(id)) {
         for (const track of stream.getTracks()) track.stop();
@@ -196,15 +251,18 @@ export class ShareAudioMixer {
         this.failed.add(id);
         this.publishStatus();
       });
-      diag("share_audio_source", { kind, sink, change: "added" });
+      diag("share_audio_source", { kind, sink, window, change: "added" });
     } catch (e) {
       for (const track of stream?.getTracks() ?? []) track.stop();
       if (sink !== undefined) this.releaseSink(sink);
-      if (!this.closed) this.failed.add(id);
+      // A screen is shared: the shared window's app has nothing to give
+      const nothing = e instanceof AppAudioRefused && e.reason === "no-window";
+      if (!this.closed) (nothing ? this.inactive : this.failed).add(id);
       diag("share_audio_source", {
         kind,
         sink,
-        change: "failed",
+        window,
+        change: nothing ? "inactive" : "failed",
         error: describeError(e),
       });
     } finally {
@@ -225,11 +283,7 @@ export class ShareAudioMixer {
     for (const track of source.stream.getTracks()) track.stop();
     const sink = sinkOfChoice(id);
     if (sink !== undefined) this.releaseSink(sink);
-    diag("share_audio_source", {
-      kind: sink !== undefined ? "sink" : "device",
-      sink,
-      change,
-    });
+    diag("share_audio_source", { kind: mixSourceKind(id), sink, change });
   }
 
   private releaseSink(sink: string): void {
@@ -243,9 +297,13 @@ export class ShareAudioMixer {
   public close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.ending.abort(
+      new DOMException("The share's sound ended", "AbortError"),
+    );
     for (const id of this.live.keys()) this.remove(id, "closed");
     this.wanted.clear();
     this.failed.clear();
+    this.inactive.clear();
     this.opening.clear();
     this.track.stop();
     this.context.close().catch(() => undefined);
@@ -257,12 +315,13 @@ export class ShareAudioMixer {
 
 /** The sources of a mix as the diagnostics name them: by kind, never by id. */
 export function mixSourceKinds(sources: ShareAudioMixSource[]): string[] {
-  return sources.map((source) =>
-    sinkOfChoice(source.id) !== undefined ? "sink" : "device",
-  );
+  return sources.map((source) => mixSourceKind(source.id));
 }
 
-type Mixer = Pick<ShareAudioMixer, "track" | "setSources" | "close">;
+type Mixer = Pick<ShareAudioMixer, "track" | "setSources" | "close"> &
+  Partial<Pick<ShareAudioMixer, "refresh">>;
+
+type MixOptions = Pick<MixerOptions, "host" | "openApp">;
 
 /**
  * The audio mix of the screen share that is on, kept in step with the share
@@ -272,8 +331,9 @@ type Mixer = Pick<ShareAudioMixer, "track" | "setSources" | "close">;
 export function createShareAudioMix(
   scope: ObservableScope,
   host: ShareAudioHost | undefined,
-  makeMixer: (options: { host?: ShareAudioHost }) => Mixer = (options) =>
+  makeMixer: (options: MixOptions) => Mixer = (options) =>
     new ShareAudioMixer(options),
+  openApp?: MixerOptions["openApp"],
 ): {
   /**
    * Starts the mix for a share that is about to start, or for one that is
@@ -286,6 +346,8 @@ export function createShareAudioMix(
   start: (systemAudio?: boolean) => MediaStreamTrack | undefined;
   /** Ends the mix with the share: every source and device is let go of. */
   end: () => void;
+  /** Opens these sources of the mix that is on anew. */
+  refresh: (ids: string[]) => void;
 } {
   let mixer: Mixer | undefined;
   const sources = (): ShareAudioMixSource[] =>
@@ -307,7 +369,7 @@ export function createShareAudioMix(
     )
       return undefined;
     try {
-      const started = makeMixer({ host });
+      const started = makeMixer({ host, openApp });
       mixer = started;
       const wanted = sources();
       diag("share_audio_mix", {
@@ -345,5 +407,5 @@ export function createShareAudioMix(
   });
   scope.onEnd(end);
 
-  return { start, end };
+  return { start, end, refresh: (ids) => void mixer?.refresh?.(ids) };
 }
