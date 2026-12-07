@@ -28,8 +28,15 @@ import { type MediaMenuViewModel } from "./MediaMenuViewModel";
 import { MediaMenuButton } from "./MediaMenuButton";
 import { EditStreamDialog, ScreenShareDialog } from "./ScreenShareDialog";
 import { ShareSplitButton } from "./ShareSplitButton";
+import { SharingBar } from "./SharingBar";
 import { useShareControls } from "./useShareControls";
-import { setShareDialog, shareDialog$ } from "../state/quickShare";
+import {
+  editedShare$,
+  editShare,
+  setShareDialog,
+  shareDialog$,
+} from "../state/quickShare";
+import { type OwnShare } from "../state/CallViewModel/CallViewModel";
 import { useDialogOverHost } from "../useHostOverlay";
 import { ShareViewers } from "../tile/ShareWatch";
 import { type NamedViewer } from "../state/watching/watching";
@@ -83,6 +90,10 @@ export interface FooterState {
   sharingScreen: boolean;
   /** Who sees our share, beside the share button while we share. */
   shareViewers: NamedViewer[];
+  /** Our shares that are on: with two or more, the bar that lists them. */
+  ownShares: OwnShare[];
+  /** Starts one more share beside those on; null where none can start. */
+  shareAnother: (() => void) | null;
 
   /** Also controls if the audio output button is visible */
   audioOutputSwitcher: AudioOutputSwitcher | undefined;
@@ -118,6 +129,9 @@ export const CallFooter: FC<FooterProps> = ({
   const openSettings = useBehavior(vm.openSettings$);
   const sharingScreen = useBehavior(vm.sharingScreen$);
   const shareViewers = useBehavior(vm.shareViewers$);
+  const ownShares = useBehavior(vm.ownShares$);
+  const shareAnother = useBehavior(vm.shareAnother$);
+  const editedShare = useBehavior(editedShare$);
   const toggleScreenSharing = useBehavior(vm.toggleScreenSharing$);
   const reactionIdentifier = useBehavior(vm.reactionIdentifier$);
   const reactionData = useBehavior(vm.reactionData$);
@@ -187,6 +201,10 @@ export const CallFooter: FC<FooterProps> = ({
         // the sources of the share's audio
         onShare={() => shareControls.press("button")}
         onSettings={showModals ? shareControls.openSettings : undefined}
+        // While sharing, a menu: Edit stream of each share, and another
+        shares={(ownShares ?? []).map(({ share }) => share)}
+        onEdit={showModals ? editShare : undefined}
+        onShareAnother={shareAnother ?? undefined}
       />,
     );
     // You are sharing: and who is watching
@@ -278,12 +296,29 @@ export const CallFooter: FC<FooterProps> = ({
         {children}
         {(showLogo || debugTileLayout) && logoDebugContainer}
       </div>
+      {!hideControls && (ownShares?.length ?? 0) > 1 && (
+        <SharingBar
+          shares={ownShares ?? []}
+          onEdit={showModals ? editShare : undefined}
+          className={styles.sharingBar}
+        />
+      )}
       {!hideControls && <div className={styles.buttons}>{buttons}</div>}
       {!hideControls && layoutSwitchVm && (
         <LayoutSwitch vm={layoutSwitchVm} className={styles.layout} />
       )}
       {shareDialogWanted && showShareDialog && shareDialog === "audio" && (
-        <EditStreamDialog open onDismiss={() => setShareDialog(null)} />
+        <EditStreamDialog
+          open
+          // The share asked for while it is on, else the first that is
+          share={
+            ownShares?.some(({ share }) => share === editedShare)
+              ? editedShare
+              : (ownShares?.[0]?.share ?? 1)
+          }
+          numbered={(ownShares?.length ?? 0) > 1}
+          onDismiss={() => setShareDialog(null)}
+        />
       )}
       {toggleScreenSharing !== undefined &&
         shareDialogWanted &&

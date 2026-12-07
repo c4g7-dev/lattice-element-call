@@ -42,7 +42,12 @@ import {
   useWindowAppRow,
 } from "./ShareAudioSources";
 import { effectiveShareAudioMode } from "../state/shareAudioLive";
-import { type LiveShareControls, liveShare$ } from "../state/liveShare";
+import {
+  type LiveShareControls,
+  liveShare$,
+  liveShares$,
+  shareSounds$,
+} from "../state/liveShare";
 import { SHARE_ROTATIONS, type ShareRotation } from "../state/shareRotation";
 import {
   availableSourceIds,
@@ -425,16 +430,24 @@ export const ScreenShareDialog: FC<Props> = ({ open, onDismiss, onShare }) => {
 };
 
 /** What the share that is on shows, in a few words; undefined where the host cannot say. */
+/** The name of what a share shows (a monitor's, a window's title), where the host knows it. */
+export function sharedSourceName(live: LiveShareControls): string | undefined {
+  const source = live.source;
+  if (source === undefined) return undefined;
+  return (
+    source.monitor?.name ??
+    source.display?.label ??
+    (source.name !== "" ? source.name : undefined)
+  );
+}
+
 function sharedSourceLabel(
   live: LiveShareControls,
   t: TFunction,
 ): string | undefined {
   const source = live.source;
   if (source === undefined) return undefined;
-  const name =
-    source.monitor?.name ??
-    source.display?.label ??
-    (source.name !== "" ? source.name : undefined);
+  const name = sharedSourceName(live);
   if (source.kind === "window")
     return name === undefined
       ? t("screen_share_options.source_window")
@@ -511,25 +524,41 @@ const RotationControl: FC<{ live: LiveShareControls }> = ({ live }) => {
 };
 
 /**
- * The share that is on, to change while it runs: another window or screen
+ * A share that is on, to change while it runs: another window or screen
  * in its place (the viewers keep watching), a screen's turn, and its audio.
+ * The first share's audio is the share settings'; a further one's is the
+ * system's or none.
  */
-export const EditStreamDialog: FC<Pick<Props, "open" | "onDismiss">> = ({
-  open,
-  onDismiss,
-}) => {
+export const EditStreamDialog: FC<
+  Pick<Props, "open" | "onDismiss"> & {
+    /** Which of our shares, by number; the first where not given. */
+    share?: number;
+    /** Whether several shares are on, so that the title names this one. */
+    numbered?: boolean;
+  }
+> = ({ open, onDismiss, share = 1, numbered = false }) => {
   const { t } = useTranslation();
-  const live = useBehavior(liveShare$);
+  const lives = useBehavior(liveShares$);
+  const first = useBehavior(liveShare$);
+  const live = share === 1 ? (lives.get(1) ?? first) : lives.get(share);
   const sourceLabel = live ? sharedSourceLabel(live, t) : undefined;
   return (
     <Modal
-      title={t("screen_share_options.edit_title")}
+      title={
+        numbered
+          ? t("screen_share_options.edit_share", { number: share })
+          : t("screen_share_options.edit_title")
+      }
       open={open}
       onDismiss={onDismiss}
       className={styles.audioDialog}
       classNameBody={styles.body}
     >
-      <div className={styles.content} data-testid="share_audio_live">
+      <div
+        className={styles.content}
+        data-testid="share_audio_live"
+        data-share={share}
+      >
         <div className={styles.single}>
           <div className={styles.column}>
             {live && (
@@ -564,7 +593,11 @@ export const EditStreamDialog: FC<Pick<Props, "open" | "onDismiss">> = ({
             )}
             <section className={styles.section}>
               <h3>{t("screen_share_options.audio")}</h3>
-              <ShareAudioSources live={true} />
+              {share === 1 ? (
+                <ShareAudioSources live={true} />
+              ) : (
+                <FurtherShareSoundControl share={share} />
+              )}
             </section>
           </div>
         </div>
@@ -578,5 +611,43 @@ export const EditStreamDialog: FC<Pick<Props, "open" | "onDismiss">> = ({
         </div>
       </div>
     </Modal>
+  );
+};
+
+/**
+ * A further share's sound: the system's or none. The sources mixed are the
+ * first share's alone, and the system's sound is sent by one share at most.
+ */
+const FurtherShareSoundControl: FC<{ share: number }> = ({ share }) => {
+  const { t } = useTranslation();
+  const hintId = useId();
+  const sound = useBehavior(shareSounds$).get(share);
+  if (sound === undefined) return null;
+  const hint = sound.failed
+    ? t("screen_share_options.share_sound_failed")
+    : sound.on
+      ? t("screen_share_options.share_sound_on_hint")
+      : sound.available === "taken"
+        ? t("screen_share_options.share_sound_taken")
+        : sound.available === "unsupported"
+          ? t("screen_share_options.share_sound_unsupported")
+          : t("screen_share_options.share_sound_hint");
+  return (
+    <div data-testid="share_sound">
+      <label className={styles.checkRow}>
+        <input
+          type="checkbox"
+          checked={sound.on}
+          disabled={sound.busy || (!sound.on && sound.available !== "yes")}
+          aria-describedby={hintId}
+          onChange={(e) => sound.set(e.target.checked)}
+          data-testid="share_sound_toggle"
+        />
+        {t("screen_share_options.share_sound")}
+      </label>
+      <p id={hintId} className={styles.hint} data-warning={sound.failed}>
+        {hint}
+      </p>
+    </div>
   );
 };

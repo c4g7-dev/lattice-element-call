@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { type ObservableScope } from "@element-hq/matrixrtc-sdk";
+import { type Behavior, type ObservableScope } from "@element-hq/matrixrtc-sdk";
 
 import { type LocalScreenShareViewModel } from "./LocalScreenShareViewModel";
 import {
@@ -28,16 +28,26 @@ export type ScreenShareViewModel =
  */
 export interface BaseScreenShareViewModel extends BaseMemberMediaViewModel {
   type: "screen share";
+  /** Which of the member's shares this is: a member may send several. */
+  share: number;
+  /**
+   * Whether the member sends more than one share now: the share's name then
+   * says which one it is ("Ada: screen 2").
+   */
+  numbered$: Behavior<boolean>;
 }
 
 export type BaseScreenShareInputs = Omit<
   MemberMediaInputs,
-  "audioSource" | "videoSource"
->;
+  "audioSource" | "videoSource" | "share"
+> & {
+  share: number;
+  numbered$: Behavior<boolean>;
+};
 
 export function createBaseScreenShare(
   scope: ObservableScope,
-  inputs: BaseScreenShareInputs,
+  { numbered$, ...inputs }: BaseScreenShareInputs,
 ): BaseScreenShareViewModel {
   return {
     ...createMemberMedia(scope, {
@@ -46,5 +56,7 @@ export function createBaseScreenShare(
       videoSource: "screenShare",
     }),
     type: "screen share",
+    share: inputs.share,
+    numbered$,
   };
 }

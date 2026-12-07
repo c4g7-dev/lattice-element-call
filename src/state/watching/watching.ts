@@ -7,9 +7,12 @@ Please see LICENSE in the repository root for full details.
 
 import {
   type Behavior,
+  type MediaTrack,
+  type MemberMedia,
   type ObservableScope,
   type RTCMember,
   type RemoteRTCMember,
+  screenSharesOf,
 } from "@element-hq/matrixrtc-sdk";
 import {
   ClientEvent,
@@ -33,12 +36,17 @@ import {
   type DeviceRef,
   decodeWatching,
   deviceKey,
-  deviceOfKey,
   encodeWatching,
+  type ShareKey,
+  type ShareRef,
+  shareKey,
+  shareOfKey,
   WATCHING_EVENT_TYPE,
 } from "./watchProtocol";
 import { WatchIntents } from "./watchIntents";
 import { type Viewer, ViewerRoster } from "./viewerRoster";
+
+export { type ShareRef } from "./watchProtocol";
 
 /** A change of what we watch goes out this long after it, with whatever followed. */
 export const SEND_DEBOUNCE_MS = 250;
@@ -51,14 +59,20 @@ export interface NamedViewer extends Viewer {
 }
 
 export interface Watching {
-  /** Whether this device receives `sharer`'s share now. */
-  watched$(sharer: DeviceRef): Observable<boolean>;
+  /** Whether this device receives this share now. */
+  watched$(share: ShareRef): Observable<boolean>;
   /** Watch stream. */
-  watch(sharer: DeviceRef): void;
+  watch(share: ShareRef): void;
   /** Stop watching. */
-  stopWatching(sharer: DeviceRef): void;
-  /** Who sees `sharer`'s share (ours included), "You" first and then by name. */
-  viewers$(sharer: DeviceRef): Observable<NamedViewer[]>;
+  stopWatching(share: ShareRef): void;
+  /** Who sees this share (ours included), "You" first and then by name. */
+  viewers$(share: ShareRef): Observable<NamedViewer[]>;
+  /**
+   * Who sees any of a device's shares, each person once: watching where they
+   * watch one at least, else an older app. For the count beside the share
+   * button of a device that sends several.
+   */
+  deviceViewers$(sharer: DeviceRef): Observable<NamedViewer[]>;
 }
 
 export interface WatchingInputs {
@@ -66,7 +80,7 @@ export interface WatchingInputs {
   roomId: string;
   self: DeviceRef;
   /** Null until our membership is seen: nothing is sent before. */
-  localMember$: Behavior<RTCMember | null>;
+  localMember$: Behavior<(RTCMember & Pick<MemberMedia, "tracks$">) | null>;
   remoteMembers$: Behavior<RemoteRTCMember[]>;
   /** The "Watch streams automatically" setting. */
   automatic$: Behavior<boolean>;
@@ -96,11 +110,27 @@ export function createWatching(
   const roster = new ViewerRoster(self, now);
   // Ticks whenever what is watched or who watches may have changed
   const changed$ = new BehaviorSubject<void>(undefined);
-  const watched$ = new BehaviorSubject<ReadonlySet<DeviceKey>>(new Set());
+  const watched$ = new BehaviorSubject<ReadonlySet<ShareKey>>(new Set());
+  // The share numbers each device runs now, in order: the others' and ours
+  const running = new Map<DeviceKey, number[]>();
+  const firstShare = (ref: DeviceRef): number | undefined =>
+    running.get(deviceKey(ref))?.[0];
+  // What an older app is told we watch: the devices whose first share we do.
+  // It changes as shares come and go too, not only with what we watch
+  const olderForm = (watched: ReadonlySet<ShareKey>): string =>
+    [...watched]
+      .map(shareOfKey)
+      .filter((ref) => firstShare(ref) === ref.share)
+      .map(deviceKey)
+      .sort()
+      .join("\n");
+  let olderFormSent = "";
   const update = (): void => {
     const watched = intents.watched();
-    if (!sameKeys(watched, watched$.value)) {
+    const older = olderForm(watched);
+    if (!sameKeys(watched, watched$.value) || older !== olderFormSent) {
       watched$.next(watched);
+      olderFormSent = older;
       scheduleSendToAll();
     }
     changed$.next();
@@ -117,7 +147,8 @@ export function createWatching(
     const content = encodeWatching(
       roomId,
       self,
-      [...watched$.value].map(deviceOfKey),
+      [...watched$.value].map(shareOfKey),
+      firstShare,
     );
     // Not retried: the next change, or the next device to appear, carries
     // the whole state again
@@ -184,10 +215,12 @@ export function createWatching(
         .filter((userId) => userId !== self.userId),
     ).size === 1;
 
-  const sharing = new Set<DeviceKey>();
-  // The members with whether each shares its screen, in one value, so that
-  // a member and its share never come apart
-  const shares$: Observable<{ ref: DeviceRef; sharing: boolean }[]> =
+  // The shares running now, and every share each device ran while present
+  const sharing = new Set<ShareKey>();
+  const known = new Map<DeviceKey, Set<ShareKey>>();
+  // The members with the numbers of the shares each runs, in one value, so
+  // that a member and its shares never come apart
+  const shares$: Observable<{ ref: DeviceRef; shares: number[] }[]> =
     remoteMembers$.pipe(
       switchMap((members) =>
         members.length === 0
@@ -197,19 +230,25 @@ export function createWatching(
                 member.tracks$.pipe(
                   map((tracks) => ({
                     ref: { userId: member.userId, deviceId: member.deviceId },
-                    sharing:
-                      tracks?.some((track) => track.source === "screenShare") ??
-                      false,
+                    shares: shareNumbersOf(tracks),
                   })),
-                  distinctUntilChanged((a, b) => a.sharing === b.sharing),
+                  distinctUntilChanged((a, b) =>
+                    sameNumbers(a.shares, b.shares),
+                  ),
                 ),
               ),
             ),
       ),
     );
-  combineLatest([shares$, localMember$])
+  // Our own shares, for what older apps mean by our first one
+  const ownShares$ = localMember$.pipe(
+    switchMap((member) => member?.tracks$ ?? of(null)),
+    map(shareNumbersOf),
+    distinctUntilChanged(sameNumbers),
+  );
+  combineLatest([shares$, localMember$, ownShares$])
     .pipe(scope.bind())
-    .subscribe(([shares, localMember]) => {
+    .subscribe(([shares, localMember, ownShares]) => {
       const members = shares.map(({ ref }) => ref);
       const present = new Set(members.map(deviceKey));
       // Every device that appeared is told what we watch, so it learns that
@@ -224,21 +263,39 @@ export function createWatching(
       } else {
         scheduleTell(newcomers);
       }
-      for (const key of sharing)
-        if (!present.has(key)) {
-          sharing.delete(key);
-          intents.sharerLeft(key);
+      // A sharer who left takes every share of theirs with them, ended ones
+      // in their grace included
+      for (const [device, keys] of known)
+        if (!present.has(device)) {
+          for (const key of keys) {
+            sharing.delete(key);
+            intents.sharerLeft(key);
+          }
+          known.delete(device);
         }
+      running.clear();
+      if (ownShares.length > 0) running.set(deviceKey(self), ownShares);
       const context = { automatic: automatic$.value, oneToOne: isOneToOne() };
-      for (const { ref, sharing: isSharing } of shares) {
-        const key = deviceKey(ref);
-        if (isSharing && !sharing.has(key)) {
-          sharing.add(key);
-          intents.shareStarted(key, context);
-        } else if (!isSharing && sharing.has(key)) {
-          sharing.delete(key);
-          intents.shareEnded(key);
-        }
+      for (const { ref, shares: numbers } of shares) {
+        const device = deviceKey(ref);
+        if (device === deviceKey(self)) continue;
+        if (numbers.length > 0) running.set(device, numbers);
+        const now = new Set(
+          numbers.map((share) => shareKey({ ...ref, share })),
+        );
+        let keys = known.get(device);
+        for (const key of now)
+          if (!sharing.has(key)) {
+            sharing.add(key);
+            if (keys === undefined) known.set(device, (keys = new Set()));
+            keys.add(key);
+            intents.shareStarted(key, context);
+          }
+        for (const key of keys ?? [])
+          if (sharing.has(key) && !now.has(key)) {
+            sharing.delete(key);
+            intents.shareEnded(key);
+          }
       }
       update();
       scheduleDeadline();
@@ -281,31 +338,56 @@ export function createWatching(
     return member?.displayName$.value || userId;
   };
 
+  const viewersOf = (share: ShareRef): Viewer[] =>
+    roster.viewersOf(share, watched$.value, firstShare(share) === share.share);
+  const named = (viewers: Viewer[]): NamedViewer[] =>
+    viewers
+      .map((viewer) => ({ ...viewer, name: nameOf(viewer.userId) }))
+      .sort(byYouThenName);
+
   return {
-    watched$: (sharer) =>
+    watched$: (share) =>
       watched$.pipe(
-        map((watched) => watched.has(deviceKey(sharer))),
+        map((watched) => watched.has(shareKey(share))),
         distinctUntilChanged(),
       ),
-    watch: (sharer): void => {
-      intents.watch(deviceKey(sharer));
+    watch: (share): void => {
+      intents.watch(shareKey(share));
       update();
     },
-    stopWatching: (sharer): void => {
-      intents.stopWatching(deviceKey(sharer));
+    stopWatching: (share): void => {
+      intents.stopWatching(shareKey(share));
       update();
     },
-    viewers$: (sharer) =>
+    viewers$: (share) =>
       changed$.pipe(
-        map(() =>
-          roster
-            .viewersOf(sharer, watched$.value)
-            .map((viewer) => ({ ...viewer, name: nameOf(viewer.userId) }))
-            .sort(byYouThenName),
-        ),
+        map(() => named(viewersOf(share))),
+        distinctUntilChanged(sameViewers),
+      ),
+    deviceViewers$: (sharer) =>
+      changed$.pipe(
+        map(() => {
+          const people = new Map<string, Viewer>();
+          for (const share of running.get(deviceKey(sharer)) ?? [])
+            for (const viewer of viewersOf({ ...sharer, share })) {
+              const before = people.get(viewer.userId);
+              if (before === undefined || (before.olderApp && !viewer.olderApp))
+                people.set(viewer.userId, viewer);
+            }
+          return named([...people.values()]);
+        }),
         distinctUntilChanged(sameViewers),
       ),
   };
+}
+
+/** The numbers of the screen shares among a member's tracks, in order. */
+function shareNumbersOf(tracks: MediaTrack[] | null): number[] {
+  return screenSharesOf(tracks).map(({ share }) => share);
+}
+
+function sameNumbers(a: number[], b: number[]): boolean {
+  return a.length === b.length && a.every((n, i) => n === b[i]);
 }
 
 /** "You" first, then by name, older apps among the others (spec, section 4). */
@@ -326,9 +408,6 @@ function sameViewers(a: NamedViewer[], b: NamedViewer[]): boolean {
   );
 }
 
-function sameKeys(
-  a: ReadonlySet<DeviceKey>,
-  b: ReadonlySet<DeviceKey>,
-): boolean {
+function sameKeys(a: ReadonlySet<ShareKey>, b: ReadonlySet<ShareKey>): boolean {
   return a.size === b.size && [...a].every((key) => b.has(key));
 }

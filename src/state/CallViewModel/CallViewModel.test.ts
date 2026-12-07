@@ -6,7 +6,15 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { test, vi, onTestFinished, it, describe, expect } from "vitest";
+import {
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import {
   BehaviorSubject,
   combineLatest,
@@ -413,6 +421,47 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
             g: { type: "grid", spotlight: undefined, grid },
           });
           expectObservable(vm.toggleSpotlightExpanded$).toBe("a", { a: null });
+        },
+      );
+    });
+  });
+
+  test("each of one person's shares has a tile, and one stops alone", () => {
+    withTestScheduler(({ behavior, schedule, expectObservable }) => {
+      const grid = [`${localId}:0`, `${aliceId}:0`, `${bobId}:0`];
+      withCallViewModel(
+        {
+          remoteParticipants$: constant([aliceParticipant, bobParticipant]),
+          rtcMembers$: constant([localRtcMember, aliceRtcMember, bobRtcMember]),
+          sharingScreen: new Map([
+            [
+              aliceParticipant,
+              behavior<number[]>("abca", { a: [], b: [1, 2], c: [2] }),
+            ],
+          ]),
+        },
+        (vm) => {
+          schedule("e---g", {
+            e: () => vm.layoutSwitchVm$.value!.setLayout("equal-grid"),
+            g: () => vm.layoutSwitchVm$.value!.setLayout("grid"),
+          });
+          expectObservable(summarizeLayout$(vm.layout$)).toBe("abcag", {
+            a: { type: "equal-grid", shares: [], grid },
+            b: {
+              type: "equal-grid",
+              shares: [
+                `${aliceId}:0:screen-share`,
+                `${aliceId}:0:screen-share:2`,
+              ],
+              grid,
+            },
+            c: {
+              type: "equal-grid",
+              shares: [`${aliceId}:0:screen-share:2`],
+              grid,
+            },
+            g: { type: "grid", spotlight: undefined, grid },
+          });
         },
       );
     });
@@ -2281,5 +2330,122 @@ describe("the server's egress budget", () => {
       ).not.toHaveBeenCalled();
       expect(shown).toBeNull();
     }
+  });
+});
+
+describe("several shares of our own", () => {
+  const withCallViewModel = withCallViewModelInMode(MatrixRTCMode.Matrix_2_0);
+
+  beforeEach(() => {
+    // A system that can share a screen
+    const mediaDevices = Object.getOwnPropertyDescriptor(
+      navigator,
+      "mediaDevices",
+    );
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getDisplayMedia: vi.fn() },
+    });
+    onTestFinished(() => {
+      if (mediaDevices === undefined)
+        Reflect.deleteProperty(navigator, "mediaDevices");
+      else Object.defineProperty(navigator, "mediaDevices", mediaDevices);
+    });
+  });
+
+  function start(sharing$: BehaviorSubject<number[]>): {
+    vm: CallViewModel;
+    participation: RTCParticipation;
+  } {
+    let vm: CallViewModel | undefined;
+    let participation: RTCParticipation | undefined;
+    withCallViewModel(
+      {
+        rtcMembers$: constant([localRtcMember, aliceRtcMember, bobRtcMember]),
+        sharingScreen: new Map([[localParticipant, sharing$]]),
+      },
+      (callViewModel, _session, { rtcParticipation }) => {
+        vm = callViewModel;
+        participation = rtcParticipation;
+      },
+    );
+    return { vm: vm!, participation: participation! };
+  }
+
+  const published = (participation: RTCParticipation): unknown[] =>
+    vi
+      .mocked(participation.publish)
+      .mock.calls.map(([request]) =>
+        request.source === "screenShare" ? (request.share ?? 1) : undefined,
+      );
+
+  it("offers another share only while sharing, up to the limit", async () => {
+    const sharing$ = new BehaviorSubject<number[]>([]);
+    const { vm, participation } = start(sharing$);
+    expect(vm.shareAnother$.value).toBeNull();
+
+    vm.toggleScreenSharing!();
+    await flushPromises();
+    sharing$.next([1]);
+    expect(vm.sharingScreen$.value).toBe(true);
+    vm.shareAnother$.value!();
+    await flushPromises();
+    sharing$.next([1, 2]);
+    vm.shareAnother$.value!();
+    await flushPromises();
+    sharing$.next([1, 2, 3]);
+
+    // The first is asked for as a lone share always was, without a number
+    expect(
+      vi.mocked(participation.publish).mock.calls[0][0],
+    ).not.toHaveProperty("share");
+    expect(published(participation)).toEqual([1, 2, 3]);
+    expect(vm.ownShares$.value.map((s) => s.share)).toEqual([1, 2, 3]);
+    expect(vm.shareAnother$.value).toBeNull();
+  });
+
+  it("stops one of two alone, and every one with the share button", async () => {
+    const sharing$ = new BehaviorSubject<number[]>([1, 2]);
+    const { vm, participation } = start(sharing$);
+    expect(vm.ownShares$.value.map((s) => s.share)).toEqual([1, 2]);
+
+    vm.ownShares$.value[0].stop();
+    await flushPromises();
+    expect(participation.unpublish).toHaveBeenLastCalledWith("screenShare", 1);
+    sharing$.next([2]);
+    expect(vm.sharingScreen$.value).toBe(true);
+    expect(vm.ownShares$.value.map((s) => s.share)).toEqual([2]);
+
+    // Share 1 is free again: the next is the first once more
+    vm.shareAnother$.value!();
+    await flushPromises();
+    expect(published(participation)).toEqual([1]);
+    sharing$.next([1, 2]);
+
+    vi.mocked(participation.unpublish).mockClear();
+    vm.toggleScreenSharing!();
+    await flushPromises();
+    expect(vi.mocked(participation.unpublish).mock.calls).toEqual([
+      ["screenShare", 1],
+      ["screenShare", 2],
+    ]);
+  });
+
+  it("a further share has no sound of its own where the first sends the system's", async () => {
+    const audioChoice = screenShareAudioSource.getValue();
+    screenShareAudioSource.setValue("system");
+    onTestFinished(() => screenShareAudioSource.setValue(audioChoice));
+    const sharing$ = new BehaviorSubject<number[]>([]);
+    const { vm, participation } = start(sharing$);
+    vm.toggleScreenSharing!();
+    await flushPromises();
+    sharing$.next([1]);
+    vm.shareAnother$.value!();
+    await flushPromises();
+    const [first, second] = vi
+      .mocked(participation.publish)
+      .mock.calls.map(([request]) => request);
+    expect(first).toMatchObject({ audio: { kind: "system" } });
+    expect(second).toMatchObject({ share: 2, audio: false });
   });
 });

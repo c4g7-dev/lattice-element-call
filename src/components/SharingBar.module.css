@@ -1,0 +1,52 @@
+/*
+Copyright 2026 InterCom contributors
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+.bar {
+  margin-block: 0;
+  inline-size: fit-content;
+  padding: var(--cpd-space-1x);
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--cpd-space-2x);
+  background-color: var(--cpd-color-bg-subtle-secondary);
+  border-radius: var(--intercom-radius-control, var(--cpd-radius-pill-effect));
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--cpd-space-1x);
+  padding-inline: var(--cpd-space-3x) var(--cpd-space-1x);
+  padding-block: var(--cpd-space-0-5x, 2px);
+  background-color: var(--cpd-color-bg-canvas-default);
+  border-radius: var(--intercom-radius-control, var(--cpd-radius-pill-effect));
+}
+
+.label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--cpd-space-1-5x, 6px);
+  min-inline-size: 0;
+  margin-inline-end: var(--cpd-space-1x);
+}
+
+.name {
+  font: var(--cpd-font-body-sm-semibold);
+  color: var(--cpd-color-text-primary);
+  white-space: nowrap;
+}
+
+.source {
+  font: var(--cpd-font-body-sm-regular);
+  color: var(--cpd-color-text-secondary);
+  max-inline-size: 180px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

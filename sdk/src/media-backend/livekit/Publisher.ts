@@ -24,6 +24,11 @@ import {
   type ScreenShareAudioSource,
 } from "../../media-api";
 import { livekitSources, mediaSources } from "./LivekitMediaTrack";
+import {
+  screenShareAudioTrackName,
+  screenShareTrackName,
+  shareOfTrackName,
+} from "../../utils/shares";
 import { toLivekitProcessor } from "./videoProcessor";
 import { setAudioProcessor } from "./audioProcessor";
 import {
@@ -43,7 +48,32 @@ export interface DesiredPublication {
   enabled: boolean;
 }
 
-export type DesiredMedia = Map<MediaSource, DesiredPublication>;
+/**
+ * What the host asked for, by publication: a source, or for a screen share
+ * beyond the first `screenShare:<n>` (see {@link desiredKey}).
+ */
+export type DesiredMedia = Map<string, DesiredPublication>;
+
+type ScreenShareRequest = Extract<PublishRequest, { source: "screenShare" }>;
+
+/** Which of the member's shares a request is: 1 unless it says otherwise. */
+export function shareOfRequest(request: ScreenShareRequest): number {
+  return request.share ?? 1;
+}
+
+/**
+ * The key a request is remembered under: its source, and for a screen share
+ * beyond the first its number too, so that each share is published again
+ * after a reconnection with its own settings.
+ */
+export function desiredKey(source: MediaSource, share = 1): string {
+  return (source === "screenShare" || source === "screenShareAudio") &&
+    share > 1
+    ? `screenShare:${share}`
+    : source === "screenShareAudio"
+      ? "screenShare"
+      : source;
+}
 
 /** A lobby's tracks, moved out of its media, until each is published. */
 export type HandedOverTracks = ReturnType<LocalMedia["takeTracks"]>;
@@ -66,12 +96,18 @@ export class Publisher {
   /** A lobby's tracks, taken over at `start`; each leaves the map as it is published. */
   private captured: HandedOverTracks = new Map();
 
-  /** The screen share being started, so that a second request joins the first. */
-  private screenSharePending: Promise<LocalTrackPublication> | undefined;
-  /** The audio device opened to carry a screen share's audio, to be closed with it. */
-  private screenShareAudioDevice: MediaStreamTrack | undefined;
-  /** The application's track sent as the screen share's audio: its to stop, never ours. */
-  private screenShareAudioAppTrack: MediaStreamTrack | undefined;
+  /** Each screen share being started, so that a second request for it joins the first. */
+  private readonly screenSharePending = new Map<
+    number,
+    Promise<LocalTrackPublication>
+  >();
+  /** The audio device opened to carry a screen share's audio, to be closed with it, by share. */
+  private readonly screenShareAudioDevice = new Map<number, MediaStreamTrack>();
+  /** The application's track sent as a screen share's audio: its to stop, never ours. By share. */
+  private readonly screenShareAudioAppTrack = new Map<
+    number,
+    MediaStreamTrack
+  >();
 
   /**
    * @param media - What a lobby opened ahead of the join, published in place
@@ -109,7 +145,10 @@ export class Publisher {
       ParticipantEvent.LocalTrackUnpublished,
       this.onLocalTrackUnpublished,
     );
-    this.stopScreenShareAudioDevice();
+    // Deleting the entry iterated over is safe in a Map
+    for (const share of this.screenShareAudioDevice.keys())
+      this.stopScreenShareAudioDevice(share);
+    this.screenShareAudioAppTrack.clear();
     try {
       for (const { track } of this.publications())
         if (track) await this.room.localParticipant.unpublishTrack(track, true);
@@ -125,7 +164,7 @@ export class Publisher {
     this.captured = this.media?.takeTracks() ?? new Map();
     // A track muted in the lobby joins muted
     for (const [source, { muted }] of this.captured) {
-      const wanted = this.desired.get(source);
+      const wanted = this.desired.get(desiredKey(source));
       if (wanted && muted) wanted.enabled = false;
     }
     const requests = [...this.desired.values()]
@@ -147,12 +186,16 @@ export class Publisher {
       this.takeCaptureDefaults(requests);
       void this.room.localParticipant.enableCameraAndMicrophone();
     }
+    // Screen shares one after the other: each may open the picker
+    let shares: Promise<unknown> = Promise.resolve();
     for (const request of requests)
-      if (
-        request.source === "screenShare" ||
-        this.hasCaptured(request.source) ||
-        !captureBoth
-      )
+      if (request.source === "screenShare")
+        shares = shares.then(async () =>
+          this.publish(request).catch((e) => {
+            this.logger.error(`Failed to publish the ${request.source}`, e);
+          }),
+        );
+      else if (this.hasCaptured(request.source) || !captureBoth)
         this.publish(request).catch((e) => {
           this.logger.error(`Failed to publish the ${request.source}`, e);
         });
@@ -257,18 +300,46 @@ export class Publisher {
    * the audio can come from a device of its own.
    */
   private async publishScreenShare(
-    request: Extract<PublishRequest, { source: "screenShare" }>,
+    request: ScreenShareRequest,
   ): Promise<LocalTrackPublication> {
-    this.screenSharePending ??= this.captureAndPublishScreenShare(
-      request,
-    ).finally(() => (this.screenSharePending = undefined));
-    return this.screenSharePending;
+    const share = shareOfRequest(request);
+    let pending = this.screenSharePending.get(share);
+    if (pending === undefined) {
+      pending = this.captureAndPublishScreenShare(request).finally(() =>
+        this.screenSharePending.delete(share),
+      );
+      this.screenSharePending.set(share, pending);
+    }
+    return pending;
+  }
+
+  /** The publication of one of our shares' picture, or of its sound. */
+  private sharePublication(
+    source: "screenShare" | "screenShareAudio",
+    share: number,
+  ): LocalTrackPublication | undefined {
+    const livekitSource = livekitSources[source];
+    return this.publications().find(
+      (publication) =>
+        publication.source === livekitSource &&
+        shareOfTrackName(source, publication.trackName) === share,
+    );
   }
 
   private async captureAndPublishScreenShare(
-    request: Extract<PublishRequest, { source: "screenShare" }>,
+    request: ScreenShareRequest,
   ): Promise<LocalTrackPublication> {
     const participant = this.room.localParticipant;
+    const share = shareOfRequest(request);
+    const name = screenShareTrackName(share);
+    const audioName = screenShareAudioTrackName(share);
+    // Share 1 is published as before there were several: without a name
+    const audioOptions =
+      audioName === undefined
+        ? screenShareAudioPublishOptions
+        : { ...screenShareAudioPublishOptions, name: audioName };
+    const published = (): boolean =>
+      this.sharePublication("screenShare", share) !== undefined;
     const tracks = await participant.createScreenTracks(
       screenShareCaptureOptions(request),
     );
@@ -284,6 +355,7 @@ export class Publisher {
     try {
       publication = await participant.publishTrack(video, {
         source: Track.Source.ScreenShare,
+        ...(name !== undefined && { name }),
         ...screenSharePublishOptions(
           request.capture,
           video.mediaStreamTrack.getSettings(),
@@ -319,44 +391,34 @@ export class Publisher {
           audio: screenShareAudioDeviceConstraints(request.audio.deviceId),
         });
         const [device] = stream.getAudioTracks();
-        this.screenShareAudioDevice = device;
+        this.screenShareAudioDevice.set(share, device);
         // The share may have been stopped while the device was opened
-        if (participant.getTrackPublication(Track.Source.ScreenShare))
-          await participant.publishTrack(
-            device,
-            screenShareAudioPublishOptions,
-          );
-        else this.stopScreenShareAudioDevice();
+        if (published()) await participant.publishTrack(device, audioOptions);
+        else this.stopScreenShareAudioDevice(share);
       } else if (
         typeof request.audio === "object" &&
         request.audio.kind === "track"
       ) {
         // The picker may have offered audio of its own, which was not asked for
         systemAudio?.stop();
-        if (participant.getTrackPublication(Track.Source.ScreenShare)) {
-          this.screenShareAudioAppTrack = request.audio.track;
-          await participant.publishTrack(
-            request.audio.track,
-            screenShareAudioPublishOptions,
-          );
+        if (published()) {
+          this.screenShareAudioAppTrack.set(share, request.audio.track);
+          await participant.publishTrack(request.audio.track, audioOptions);
         }
       } else if (systemAudio !== undefined)
-        await participant.publishTrack(
-          systemAudio,
-          screenShareAudioPublishOptions,
-        );
+        await participant.publishTrack(systemAudio, audioOptions);
     } catch (e) {
       this.logger.error("Failed to publish the screen share's audio", e);
       systemAudio?.stop();
-      this.stopScreenShareAudioDevice();
+      this.stopScreenShareAudioDevice(share);
     }
     return publication;
   }
 
-  private stopScreenShareAudioDevice(): void {
-    this.screenShareAudioDevice?.stop();
-    this.screenShareAudioDevice = undefined;
-    this.screenShareAudioAppTrack = undefined;
+  private stopScreenShareAudioDevice(share: number): void {
+    this.screenShareAudioDevice.get(share)?.stop();
+    this.screenShareAudioDevice.delete(share);
+    this.screenShareAudioAppTrack.delete(share);
   }
 
   /**
@@ -369,12 +431,11 @@ export class Publisher {
    * is shared.
    */
   public async changeScreenShareSource(
-    request: Extract<PublishRequest, { source: "screenShare" }>,
+    request: ScreenShareRequest,
   ): Promise<void> {
     const participant = this.room.localParticipant;
-    const current = participant.getTrackPublication(
-      Track.Source.ScreenShare,
-    )?.track;
+    const share = shareOfRequest(request);
+    const current = this.sharePublication("screenShare", share)?.track;
     if (!isReplaceable(current))
       throw new Error("There is no screen share to change");
     const tracks = await participant.createScreenTracks(
@@ -385,10 +446,7 @@ export class Publisher {
     for (const track of tracks) if (track !== video) track.stop();
     if (video === undefined) throw new Error("The screen capture has no video");
     // The share may have been stopped while the picker was open
-    if (
-      participant.getTrackPublication(Track.Source.ScreenShare)?.track !==
-      current
-    ) {
+    if (this.sharePublication("screenShare", share)?.track !== current) {
       video.stop();
       throw new Error("The screen share ended while another was picked");
     }
@@ -439,24 +497,25 @@ export class Publisher {
    */
   public async setScreenShareAudio(
     audio: false | ScreenShareAudioSource,
+    share = 1,
   ): Promise<void> {
     const participant = this.room.localParticipant;
-    if (!participant.getTrackPublication(Track.Source.ScreenShare))
+    if (!this.sharePublication("screenShare", share))
       throw new Error("There is no screen share to change the audio of");
     const next = await openScreenShareAudio(audio);
     const own = next !== undefined && audio !== false && audio.kind !== "track";
     // The share may have been stopped while the audio was opened
-    if (!participant.getTrackPublication(Track.Source.ScreenShare)) {
+    if (!this.sharePublication("screenShare", share)) {
       if (own) next.stop();
       return;
     }
-    const current = participant.getTrackPublication(
-      Track.Source.ScreenShareAudio,
-    )?.track;
+    const current = this.sharePublication("screenShareAudio", share)?.track;
     const previous = current?.mediaStreamTrack;
     const previousIsApps =
-      previous !== undefined && previous === this.screenShareAudioAppTrack;
-    const previousDevice = this.screenShareAudioDevice;
+      previous !== undefined &&
+      previous === this.screenShareAudioAppTrack.get(share);
+    const previousDevice = this.screenShareAudioDevice.get(share);
+    const audioName = screenShareAudioTrackName(share);
     try {
       if (next === undefined) {
         if (current) await participant.unpublishTrack(current, !previousIsApps);
@@ -465,7 +524,12 @@ export class Publisher {
         // which is stopped below unless it is the application's
         await current.replaceTrack(next, { userProvidedTrack: true });
       } else {
-        await participant.publishTrack(next, screenShareAudioPublishOptions);
+        await participant.publishTrack(
+          next,
+          audioName === undefined
+            ? screenShareAudioPublishOptions
+            : { ...screenShareAudioPublishOptions, name: audioName },
+        );
       }
     } catch (e) {
       if (own) next.stop();
@@ -475,14 +539,14 @@ export class Publisher {
       previous.stop();
     if (previousDevice !== undefined && previousDevice !== next)
       previousDevice.stop();
-    this.screenShareAudioDevice =
-      typeof audio === "object" && audio.kind === "device" ? next : undefined;
+    if (typeof audio === "object" && audio.kind === "device" && next)
+      this.screenShareAudioDevice.set(share, next);
+    else this.screenShareAudioDevice.delete(share);
     // A track of LiveKit's own making stops with the share; ours and the
     // application's are told apart from it only for stopping on a change
-    this.screenShareAudioAppTrack =
-      typeof audio === "object" && audio.kind === "track"
-        ? audio.track
-        : undefined;
+    if (typeof audio === "object" && audio.kind === "track")
+      this.screenShareAudioAppTrack.set(share, audio.track);
+    else this.screenShareAudioAppTrack.delete(share);
     if (!this.shouldPublish) await this.pauseUpstreams();
   }
 
@@ -494,22 +558,39 @@ export class Publisher {
   private onLocalTrackUnpublished(publication: LocalTrackPublication): void {
     if (publication.source !== Track.Source.ScreenShare) return;
     const participant = this.room.localParticipant;
-    const audio = participant.getTrackPublication(
-      Track.Source.ScreenShareAudio,
-    )?.track;
+    const share = shareOfTrackName("screenShare", publication.trackName);
+    const audio = this.sharePublication("screenShareAudio", share)?.track;
     if (audio)
       participant.unpublishTrack(audio, true).catch((e) => {
         this.logger.error("Failed to stop the screen share's audio", e);
       });
-    this.stopScreenShareAudioDevice();
+    this.stopScreenShareAudioDevice(share);
   }
 
-  public async unpublish(source: MediaSource): Promise<void> {
+  public async unpublish(source: MediaSource, share = 1): Promise<void> {
     const participant = this.room.localParticipant;
-    // Takes the screen share audio with it
+    // Takes the screen share audio with it. LiveKit's own
+    // setScreenShareEnabled(false) does, for a lone share; beside others it
+    // would take the first share it finds, whichever it is, so each share's
+    // tracks are then taken down by hand
     if (source === "screenShare") {
-      await participant.setScreenShareEnabled(false);
-      this.stopScreenShareAudioDevice();
+      const others = this.publications().some(
+        (publication) =>
+          publication.source === Track.Source.ScreenShare &&
+          shareOfTrackName("screenShare", publication.trackName) !== share,
+      );
+      if (share === 1 && !others) {
+        await participant.setScreenShareEnabled(false);
+        this.stopScreenShareAudioDevice(share);
+        return;
+      }
+      const video = this.sharePublication("screenShare", share)?.track;
+      const audio = this.sharePublication("screenShareAudio", share)?.track;
+      const unpublished: Promise<unknown>[] = [];
+      if (video) unpublished.push(participant.unpublishTrack(video));
+      if (audio) unpublished.push(participant.unpublishTrack(audio));
+      await Promise.all(unpublished);
+      this.stopScreenShareAudioDevice(share);
       return;
     }
     const track = participant.getTrackPublication(
@@ -526,15 +607,20 @@ export class Publisher {
   public async setEnabled(
     source: MediaSource,
     enabled: boolean,
+    share = 1,
   ): Promise<boolean> {
     const participant = this.room.localParticipant;
     const livekitSource = livekitSources[source];
+    const find = (): LocalTrackPublication | undefined =>
+      source === "screenShare" || source === "screenShareAudio"
+        ? this.sharePublication(source, share)
+        : participant.getTrackPublication(livekitSource);
     try {
       if (source === "microphone")
         await participant.setMicrophoneEnabled(enabled);
       else if (source === "camera") await participant.setCameraEnabled(enabled);
       else {
-        const publication = participant.getTrackPublication(livekitSource);
+        const publication = find();
         if (!publication) return false;
         if (enabled) await publication.unmute();
         else await publication.mute();
@@ -545,7 +631,7 @@ export class Publisher {
       return enabled;
     } catch (e) {
       this.logger.error(`Failed to set ${source} enabled=${enabled}`, e);
-      return !(participant.getTrackPublication(livekitSource)?.isMuted ?? true);
+      return !(find()?.isMuted ?? true);
     }
   }
 
@@ -571,8 +657,12 @@ export class Publisher {
       });
     // The host may have changed its mind while the track was being created
     const source = mediaSources[publication.source as Track.Source];
-    if (this.desired.get(source)?.enabled === false)
-      void this.setEnabled(source, false);
+    const share =
+      source === "screenShare" || source === "screenShareAudio"
+        ? shareOfTrackName(source, publication.trackName)
+        : 1;
+    if (this.desired.get(desiredKey(source, share))?.enabled === false)
+      void this.setEnabled(source, false, share);
   }
 
   private async pauseUpstreams(): Promise<void> {

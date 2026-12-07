@@ -307,3 +307,19 @@ the call's dialogs its whole window that is the window, elsewhere the call. */
   outline: 2px solid var(--cpd-color-border-focused);
   outline-offset: 1px;
 }
+
+/* A further share's sound, on or off */
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cpd-space-2x);
+  font: var(--cpd-font-body-md-regular);
+  color: var(--cpd-color-text-primary);
+}
+
+.checkRow input {
+  inline-size: 18px;
+  block-size: 18px;
+  margin: 0;
+  accent-color: var(--cpd-color-bg-action-primary-rest);
+}

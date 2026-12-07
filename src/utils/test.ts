@@ -425,6 +425,8 @@ export function mockRemoteScreenShare(
     watch?: () => void;
     stopWatching?: () => void;
     viewers$?: Observable<NamedViewer[]>;
+    share?: number;
+    numbered$?: Behavior<boolean>;
   } = {},
 ): RemoteScreenShareViewModel {
   const member = mockMatrixRoomMember(rtcMember, roomMember);
@@ -434,6 +436,8 @@ export function mockRemoteScreenShare(
     stopWatching: watching.stopWatching ?? ((): void => {}),
     viewers$: watching.viewers$ ?? constant([]),
     id: "screenshare",
+    share: watching.share ?? 1,
+    numbered$: watching.numbered$ ?? constant(false),
     userId: member.userId,
     member: mockRTCMember(false, {
       membership: rtcMember,
@@ -557,7 +561,11 @@ export function mockRTCParticipation(
       Promise.resolve(
         request.source === "microphone"
           ? mockAudioTrack()
-          : mockVideoTrack({ source: request.source }),
+          : mockVideoTrack({
+              source: request.source,
+              ...(request.source === "screenShare" &&
+                request.share !== undefined && { share: request.share }),
+            }),
       ),
     ),
     unpublish: vi.fn(async () => Promise.resolve()),

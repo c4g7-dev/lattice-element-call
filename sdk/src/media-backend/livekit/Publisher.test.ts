@@ -718,6 +718,106 @@ describe("Publisher", () => {
       expect(participant.setScreenShareEnabled).toHaveBeenCalledWith(false);
     });
 
+    describe("several screen shares", () => {
+      function shareTracks(): LocalTrack[] {
+        const video = Object.assign(fakeLocalTrack(Track.Source.ScreenShare), {
+          kind: Track.Kind.Video,
+          mediaStreamTrack: {
+            getSettings: () => ({ width: 1920, height: 1080 }),
+            contentHint: "",
+          },
+        });
+        const audio = Object.assign(
+          fakeLocalTrack(Track.Source.ScreenShareAudio),
+          { kind: Track.Kind.Audio },
+        );
+        return [video, audio];
+      }
+      const named = (): { source?: Track.Source; name?: string }[] =>
+        vi.mocked(participant.publishTrack).mock.calls.map(([, opts]) => ({
+          source: opts?.source,
+          name: opts?.name,
+        }));
+      const shares = (): string[] =>
+        [...participant.trackPublications.values()]
+          .filter(
+            (p) =>
+              p.source === Track.Source.ScreenShare ||
+              p.source === Track.Source.ScreenShareAudio,
+          )
+          .map((p) => `${p.source}=${p.trackName}`);
+
+      beforeEach(() => {
+        vi.spyOn(participant, "createScreenTracks").mockImplementation(
+          async () => Promise.resolve(shareTracks()),
+        );
+      });
+
+      it("publishes the first as a lone share was, a further one by its number", async () => {
+        await publisher.publish({ source: "screenShare" });
+        await publisher.publish({ source: "screenShare", share: 2 });
+
+        expect(named()).toEqual([
+          { source: Track.Source.ScreenShare, name: undefined },
+          { source: Track.Source.ScreenShareAudio, name: undefined },
+          { source: Track.Source.ScreenShare, name: "screen:2" },
+          { source: Track.Source.ScreenShareAudio, name: "screen_audio:2" },
+        ]);
+      });
+
+      it("captures each share on its own, not joined to the one under way", async () => {
+        await Promise.all([
+          publisher.publish({ source: "screenShare" }),
+          publisher.publish({ source: "screenShare", share: 2 }),
+        ]);
+        expect(participant.createScreenTracks).toHaveBeenCalledTimes(2);
+      });
+
+      it("stops one of two with its sound, the other going on", async () => {
+        await publisher.publish({ source: "screenShare" });
+        await publisher.publish({ source: "screenShare", share: 2 });
+
+        await publisher.unpublish("screenShare", 1);
+
+        expect(participant.setScreenShareEnabled).not.toHaveBeenCalled();
+        expect(shares()).toEqual([
+          "screen_share=screen:2",
+          "screen_share_audio=screen_audio:2",
+        ]);
+        // The last one left is taken down as a lone share is
+        await publisher.unpublish("screenShare", 2);
+        expect(shares()).toEqual([]);
+      });
+
+      it("takes down only the sound of the share that ends on its own", async () => {
+        await publisher.publish({ source: "screenShare" });
+        await publisher.publish({ source: "screenShare", share: 2 });
+        const second = [...participant.trackPublications.values()].find(
+          (p) => p.trackName === "screen:2",
+        )!;
+
+        await participant.unpublishTrack(second.track!);
+
+        expect(shares()).toEqual([
+          "screen_share=unknown",
+          "screen_share_audio=unknown",
+        ]);
+      });
+
+      it("changes the sound of the share named", async () => {
+        await publisher.publish({ source: "screenShare" });
+        await publisher.publish({ source: "screenShare", share: 2 });
+
+        await publisher.setScreenShareAudio(false, 2);
+
+        expect(shares()).toEqual([
+          "screen_share=unknown",
+          "screen_share_audio=unknown",
+          "screen_share=screen:2",
+        ]);
+      });
+    });
+
     it("stops every track on destroy", async () => {
       want(microphone, camera);
       publisher.start();
@@ -968,10 +1068,12 @@ function fakeLocalParticipant(
     return tracks;
   });
 
-  vi.spyOn(participant, "publishTrack").mockImplementation(async (t) => {
+  vi.spyOn(participant, "publishTrack").mockImplementation(async (t, opts) => {
     const track = t as LocalTrack;
     const publication = {
       track,
+      // As the server names it: as asked, else "unknown"
+      trackName: opts?.name ?? "unknown",
       source: track.source,
       trackSid: `TR_${nextSid++}`,
       get isMuted() {

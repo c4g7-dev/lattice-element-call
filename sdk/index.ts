@@ -56,6 +56,15 @@ export * from "./src/api";
 export * from "./src/media-api";
 export * from "./src/media-backend/api";
 export { trackBySource$, type TrackOfSource } from "./src/utils/tracks";
+export {
+  freeShareNumber,
+  MAX_SCREEN_SHARES,
+  screenSharesOf,
+  type ScreenShareTracks,
+  shareNumbers$,
+  shareOfTrackName,
+  shareTrack$,
+} from "./src/utils/shares";
 export { createRTCSlot } from "./src/RTCSlot";
 export {
   createLivekitBackend,

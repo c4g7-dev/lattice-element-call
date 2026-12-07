@@ -11,7 +11,7 @@ import {
   type LocalRTCMember,
   type ObservableScope,
   type RemoteRTCMember,
-  trackBySource$,
+  shareNumbers$,
 } from "@element-hq/matrixrtc-sdk";
 import { combineLatest, distinctUntilChanged, map, of } from "rxjs";
 
@@ -107,37 +107,52 @@ export function createWrappedUserMedia(
         ...inputs,
       });
 
-  const screenShares$ = scope.behavior(
-    trackBySource$(scope, member.tracks$, "screenShare").pipe(
-      map((track) => track !== undefined),
+  // A member may send several shares at once, each told apart by its number
+  const numbers$ = shareNumbers$(scope, member.tracks$);
+  const numbered$ = scope.behavior(
+    numbers$.pipe(
+      map((numbers) => numbers.length > 1),
       distinctUntilChanged(),
-      // Technically more than one screen share might be possible... our
-      // MediaViewModels don't support it though since they look for a unique
-      // track for the given source. So generateItems here is a bit overkill.
+    ),
+  );
+  const screenShares$ = scope.behavior(
+    numbers$.pipe(
       generateItems(
         `${inputs.id} screenShares$`,
-        function* (enabled) {
-          if (enabled) yield { keys: ["screen-share"], data: undefined };
+        function* (numbers) {
+          for (const share of numbers) yield { keys: [share], data: undefined };
         },
-        (scope, _data$, key) => {
-          const id = `${inputs.id}:${key}`;
-          const sharer = { userId: member.userId, deviceId: member.deviceId };
+        (scope, _data$, share) => {
+          // The first share keeps the id a member's one share always had
+          const id =
+            share === 1
+              ? `${inputs.id}:screen-share`
+              : `${inputs.id}:screen-share:${share}`;
+          const ref = {
+            userId: member.userId,
+            deviceId: member.deviceId,
+            share,
+          };
           return member.local
             ? createLocalScreenShare(scope, {
                 ...inputs,
                 id,
                 member,
-                viewers$: watching.viewers$(sharer),
+                share,
+                numbered$,
+                viewers$: watching.viewers$(ref),
               })
             : createRemoteScreenShare(scope, {
                 ...inputs,
                 id,
                 member,
+                share,
+                numbered$,
                 pretendToBeDisconnected$,
-                watched$: watching.watched$(sharer),
-                watch: () => watching.watch(sharer),
-                stopWatching: () => watching.stopWatching(sharer),
-                viewers$: watching.viewers$(sharer),
+                watched$: watching.watched$(ref),
+                watch: () => watching.watch(ref),
+                stopWatching: () => watching.stopWatching(ref),
+                viewers$: watching.viewers$(ref),
               });
         },
       ),

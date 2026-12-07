@@ -96,6 +96,18 @@ Please see LICENSE in the repository root for full details.
   justify-self: end;
 }
 
+/* InterCom: our shares while we send several, above the controls without
+   moving them */
+.sharingBar {
+  position: absolute;
+  inset-block-end: calc(100% - var(--cpd-space-4x));
+  /* Centred over the whole footer, as wide as its shares */
+  inset-inline: 0;
+  margin-inline: auto;
+  max-inline-size: calc(100% - 2 * var(--cpd-space-6x));
+  box-sizing: border-box;
+}
+
 /*First hide the logo*/
 @container element-call (max-width: 750px) {
   .logo {

@@ -102,6 +102,52 @@ describe("the host's share capture", () => {
   });
 });
 
+describe("several shares", () => {
+  it("reads whether the host keeps shares apart", () => {
+    const caps = { platform: "linux", systemAudio: "start", appAudio: false };
+    expect(parseCapabilities({ ...caps, shares: true })).toMatchObject({
+      shares: true,
+    });
+    expect(parseCapabilities(caps)).not.toHaveProperty("shares");
+    expect(parseCapabilities({ ...caps, shares: "yes" })).not.toHaveProperty(
+      "shares",
+    );
+  });
+
+  it("names a further share in its requests, and the first as before", async () => {
+    const send = vi.fn(async (data: { op?: unknown }) =>
+      Promise.resolve(
+        data.op === "source"
+          ? { kind: "window", name: "Notes" }
+          : { armed: true },
+      ),
+    );
+    const host = createWidgetShareCapture(send);
+    await host.beginCapture!(2);
+    await host.prepareSystemAudio(2);
+    await host.sharedSource(3);
+    await host.prepareAppAudio!("*", 2);
+    // The first share's requests are what they were before several shares
+    await host.prepareSystemAudio(1);
+    await host.sharedSource();
+    expect(send.mock.calls.map(([data]) => data)).toEqual([
+      { op: "begin_capture", share: 2 },
+      { op: "arm_system_audio", share: 2 },
+      { op: "source", share: 3 },
+      { op: "arm_app_audio", app: "*", share: 2 },
+      { op: "arm_system_audio" },
+      { op: "source" },
+    ]);
+  });
+
+  it("goes on with a host from before several shares", async () => {
+    const host = createWidgetShareCapture(async () =>
+      Promise.reject(new Error("unknown op")),
+    );
+    await expect(host.beginCapture!(2)).resolves.toBeUndefined();
+  });
+});
+
 describe("the host's apps (Windows)", () => {
   it("reads why single apps cannot be picked, where it is the system's version", () => {
     expect(

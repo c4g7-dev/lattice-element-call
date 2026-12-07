@@ -14,7 +14,12 @@ import {
   PENDING_MS,
   ViewerRoster,
 } from "./viewerRoster";
-import { type DeviceRef, deviceKey } from "./watchProtocol";
+import {
+  type DeviceRef,
+  deviceKey,
+  type ShareRef,
+  shareKey,
+} from "./watchProtocol";
 
 const me = { userId: "@me:example.org", deviceId: "MINE" };
 const myPhone = { userId: "@me:example.org", deviceId: "MYPHONE" };
@@ -31,15 +36,24 @@ beforeEach(() => {
   roster = new ViewerRoster(me, () => time);
 });
 
+/** A device's first share, the only one before several. */
+const first = (device: DeviceRef): ShareRef => ({ ...device, share: 1 });
+
+// What a device of this round says it watches: the first shares of these
 const says = (from: DeviceRef, ...watching: DeviceRef[]): void =>
   roster.receive(from.userId, {
     deviceId: from.deviceId,
     watching: watching.map(deviceKey),
+    shares: watching.map((device) => shareKey(first(device))),
   });
 
 const ids = (sharer: DeviceRef, own: DeviceRef[] = []): string[] =>
   roster
-    .viewersOf(sharer, new Set(own.map(deviceKey)))
+    .viewersOf(
+      first(sharer),
+      new Set(own.map((device) => shareKey(first(device)))),
+      true,
+    )
     .map((v) => v.userId)
     .sort();
 
@@ -76,7 +90,11 @@ describe("viewers", () => {
   test("include us where we watch, as You", () => {
     roster.setMembers([bob, carol]);
     says(carol, bob);
-    const viewers = roster.viewersOf(bob, new Set([deviceKey(bob)]));
+    const viewers = roster.viewersOf(
+      first(bob),
+      new Set([shareKey(first(bob))]),
+      true,
+    );
     expect(viewers).toContainEqual({
       userId: me.userId,
       you: true,
@@ -103,7 +121,11 @@ describe("viewers", () => {
     roster.setMembers([bob, carol, myPhone]);
     says(carol, bob);
     says(myPhone, bob);
-    const viewers = roster.viewersOf(bob, new Set([deviceKey(bob)]));
+    const viewers = roster.viewersOf(
+      first(bob),
+      new Set([shareKey(first(bob))]),
+      true,
+    );
     expect(viewers.map((v) => v.userId).sort()).toEqual([
       "@carol:example.org",
       "@me:example.org",
@@ -115,7 +137,7 @@ describe("viewers", () => {
   test("include us watching on another device only", () => {
     roster.setMembers([bob, myPhone]);
     says(myPhone, bob);
-    expect(roster.viewersOf(bob, new Set())).toEqual([
+    expect(roster.viewersOf(first(bob), new Set(), true)).toEqual([
       { userId: me.userId, you: true, olderApp: false },
     ]);
   });
@@ -135,6 +157,7 @@ describe("viewers", () => {
     roster.receive(mallory.userId, {
       deviceId: carol.deviceId,
       watching: [deviceKey(bob)],
+      shares: [shareKey(first(bob))],
     });
     says(carol);
     expect(ids(bob)).toEqual(["@mallory:example.org"]);
@@ -145,6 +168,7 @@ describe("viewers", () => {
     roster.receive(me.userId, {
       deviceId: me.deviceId,
       watching: [deviceKey(bob)],
+      shares: [shareKey(first(bob))],
     });
     expect(ids(bob)).toEqual([]);
   });
@@ -158,7 +182,7 @@ describe("older apps", () => {
     time += OLDER_APP_AFTER_MS - 1;
     expect(ids(bob)).toEqual([]);
     time += 1;
-    const viewers = roster.viewersOf(bob, new Set());
+    const viewers = roster.viewersOf(first(bob), new Set(), true);
     expect(viewers).toEqual([
       { userId: carol.userId, you: false, olderApp: true },
     ]);
@@ -189,7 +213,7 @@ describe("older apps", () => {
     roster.setMembers([bob, carol, carolPhone]);
     says(carol, bob);
     time += OLDER_APP_AFTER_MS;
-    expect(roster.viewersOf(bob, new Set())).toEqual([
+    expect(roster.viewersOf(first(bob), new Set(), true)).toEqual([
       { userId: carol.userId, you: false, olderApp: false },
     ]);
   });
@@ -270,5 +294,74 @@ describe("members that left", () => {
     // And silent again: an older app after a while
     time += OLDER_APP_AFTER_MS;
     expect(ids(bob)).toEqual(["@carol:example.org"]);
+  });
+});
+
+describe("several shares of one device", () => {
+  const bob2 = { ...bob, share: 2 };
+  const bob3 = { ...bob, share: 3 };
+  const viewersOf = (share: ShareRef, isFirst: boolean): string[] =>
+    roster
+      .viewersOf(share, new Set(), isFirst)
+      .map((v) => v.userId)
+      .sort();
+
+  test("are watched each on its own", () => {
+    roster.setMembers([bob, carol, dave]);
+    roster.receive(carol.userId, {
+      deviceId: carol.deviceId,
+      watching: [],
+      shares: [shareKey(bob2)],
+    });
+    roster.receive(dave.userId, {
+      deviceId: dave.deviceId,
+      watching: [deviceKey(bob)],
+      shares: [shareKey(first(bob)), shareKey(bob3)],
+    });
+    expect(viewersOf(first(bob), true)).toEqual(["@dave:example.org"]);
+    expect(viewersOf(bob2, false)).toEqual(["@carol:example.org"]);
+    expect(viewersOf(bob3, false)).toEqual(["@dave:example.org"]);
+  });
+
+  test("the newer form is read alone, even empty", () => {
+    roster.setMembers([bob, carol]);
+    // Naming bob's device but none of his shares: watching nothing
+    roster.receive(carol.userId, {
+      deviceId: carol.deviceId,
+      watching: [deviceKey(bob)],
+      shares: [],
+    });
+    expect(viewersOf(first(bob), true)).toEqual([]);
+  });
+
+  test("an older app's watching means the first share running", () => {
+    roster.setMembers([bob, carol]);
+    roster.receive(carol.userId, {
+      deviceId: carol.deviceId,
+      watching: [deviceKey(bob)],
+      shares: null,
+    });
+    expect(viewersOf(first(bob), true)).toEqual(["@carol:example.org"]);
+    expect(viewersOf(bob2, false)).toEqual([]);
+    // Share 1 stopped: share 2 is what the older app shows now
+    expect(viewersOf(bob2, true)).toEqual(["@carol:example.org"]);
+  });
+
+  test("an app that says nothing is counted on every share", () => {
+    roster.setMembers([bob, carol]);
+    time += OLDER_APP_AFTER_MS;
+    expect(viewersOf(first(bob), true)).toEqual(["@carol:example.org"]);
+    expect(viewersOf(bob2, false)).toEqual(["@carol:example.org"]);
+    expect(viewersOf(bob3, false)).toEqual(["@carol:example.org"]);
+  });
+
+  test("we count where we watch that share", () => {
+    roster.setMembers([bob]);
+    expect(
+      roster.viewersOf(bob2, new Set([shareKey(first(bob))]), false),
+    ).toEqual([]);
+    expect(roster.viewersOf(bob2, new Set([shareKey(bob2)]), false)).toEqual([
+      { userId: me.userId, you: true, olderApp: false },
+    ]);
   });
 });

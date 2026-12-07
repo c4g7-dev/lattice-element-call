@@ -11,6 +11,7 @@ import {
   constant,
   E2eeType,
   type LocalRTCMember,
+  type LocalVideoMediaTrack,
   type ParticipationState,
   type RTCParticipation,
   type MatrixRTCMode,
@@ -78,7 +79,11 @@ export interface CallViewModelInputs {
   connected$: Behavior<boolean>;
   speaking: Map<Participant, Behavior<boolean>>;
   videoEnabled: Map<Participant, Behavior<boolean>>;
-  sharingScreen: Map<Participant, Behavior<boolean>>;
+  /**
+   * Whether a participant shares its screen, or which of several shares (by
+   * number) it runs.
+   */
+  sharingScreen: Map<Participant, Behavior<boolean | number[]>>;
   /** The size a screen share reports it is sent at; none by default. */
   screenShareSize: { width: number; height: number } | undefined;
   mediaDevices: MediaDevices;
@@ -173,15 +178,29 @@ export function withCallViewModel(mode: MatrixRTCMode) {
           ),
         ),
       });
-      const screenShare = mockVideoTrack({
-        source: "screenShare",
-        dimensions: () => screenShareSize,
-      });
+      // One track per share number, the same one for as long as it runs
+      const screenShares = new Map<number, LocalVideoMediaTrack>();
+      const screenShare = (share: number): LocalVideoMediaTrack => {
+        let track = screenShares.get(share);
+        if (track === undefined) {
+          track = mockVideoTrack({
+            source: "screenShare",
+            ...(share > 1 && { share }),
+            dimensions: () => screenShareSize,
+          });
+          screenShares.set(share, track);
+        }
+        return track;
+      };
       return scope.behavior(
         (sharingScreen.get(participant) ?? constant(false)).pipe(
-          map((sharing) =>
-            sharing ? [microphone, camera, screenShare] : [microphone, camera],
-          ),
+          map((sharing) => {
+            const numbers =
+              typeof sharing === "boolean" ? (sharing ? [1] : []) : sharing;
+            for (const share of screenShares.keys())
+              if (!numbers.includes(share)) screenShares.delete(share);
+            return [microphone, camera, ...numbers.map(screenShare)];
+          }),
         ),
       );
     };

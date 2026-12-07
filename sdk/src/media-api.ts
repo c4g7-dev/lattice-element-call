@@ -143,6 +143,13 @@ export type PublishRequest =
   | {
       source: "screenShare";
       /**
+       * Which of the member's shares this is, 1 (the default) up to
+       * `MAX_SCREEN_SHARES`: a member may send several at once. Share 1 is
+       * published as every client published its one share, without a name;
+       * a further one is named `screen:<n>`, its audio `screen_audio:<n>`.
+       */
+      share?: number;
+      /**
        * Whether to capture the screen's audio too, as the browser offers it,
        * or the source to take it from. Default true.
        */
@@ -232,6 +239,12 @@ export interface MediaTrack {
   kind: "audio" | "video";
   /** Stable for the life of the track. */
   id: string;
+  /**
+   * A screen share's picture and sound: which of the member's shares it
+   * belongs to, by its publication's name (see `shareOfTrackName`); 1 for a
+   * member that sends one. Undefined for every other source.
+   */
+  share?: number;
   muted$: Behavior<boolean>;
   /**
    * False when the SFU reports the track as unencrypted. Fixed for the life

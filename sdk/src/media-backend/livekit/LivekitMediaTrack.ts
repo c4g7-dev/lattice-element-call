@@ -60,6 +60,7 @@ import { MatrixRTCError } from "../../errors";
 import { facingModeOf } from "../../utils/facingMode";
 import { toLivekitProcessor, type LivekitProcessor } from "./videoProcessor";
 import { setAudioCapture, setAudioProcessor } from "./audioProcessor";
+import { shareOfTrackName } from "../../utils/shares";
 
 export const mediaSources: Record<Track.Source, MediaSource> = {
   [Track.Source.Microphone]: "microphone",
@@ -182,10 +183,14 @@ export function createLivekitMediaTrack(
     mediaChanged$.pipe(map(() => publication.isMuted)),
     publication.isMuted,
   );
+  const source = mediaSources[publication.source];
   const base: MediaTrack = {
-    source: mediaSources[publication.source],
+    source,
     kind: publication.kind === Track.Kind.Audio ? "audio" : "video",
     id: publication.trackSid,
+    ...((source === "screenShare" || source === "screenShareAudio") && {
+      share: shareOfTrackName(source, publication.trackName),
+    }),
     muted$,
     encrypted: publication.isEncrypted,
     stats$: (intervalMs): Observable<MediaStreamStats> =>
@@ -437,11 +442,19 @@ export function createLocalLivekitMediaTrack(
   participant: LocalParticipant,
   publication: TrackPublication,
   room: LivekitRoom,
-  setEnabled: (source: MediaSource, enabled: boolean) => Promise<boolean>,
+  setEnabled: (
+    source: MediaSource,
+    enabled: boolean,
+    share?: number,
+  ) => Promise<boolean>,
 ): LocalAudioMediaTrack | LocalVideoMediaTrack {
   const base = createLivekitMediaTrack(scope, participant, publication, room);
   const local = {
-    setEnabled: async (enabled: boolean) => setEnabled(base.source, enabled),
+    // A further share by its number; any other track as it always was
+    setEnabled: async (enabled: boolean) =>
+      base.share !== undefined && base.share > 1
+        ? setEnabled(base.source, enabled, base.share)
+        : setEnabled(base.source, enabled),
     setDevice: async (deviceId: string): Promise<void> => {
       if (base.source !== "microphone" && base.source !== "camera")
         throw new MatrixRTCError(`A ${base.source} track has no device`);

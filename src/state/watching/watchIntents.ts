@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { type DeviceKey } from "./watchProtocol";
+import { type ShareKey } from "./watchProtocol";
 
 /**
  * How long after a share ends a new one of the same person picks up where it
@@ -33,24 +33,24 @@ interface Intent {
 }
 
 /**
- * Which of the other people's shares this viewer receives, by sharer: the
- * viewer's choices and the automatic rules of the spec, with nothing of
+ * Which of the other people's shares this viewer receives, by share (a
+ * sharer's device and the share's number): the viewer's choices and the automatic rules of the spec, with nothing of
  * the media in it.
  */
 export class WatchIntents {
-  private readonly intents = new Map<DeviceKey, Intent>();
+  private readonly intents = new Map<ShareKey, Intent>();
 
   public constructor(private readonly now: () => number = Date.now) {}
 
   /** The shares running now that are watched. */
-  public watched(): Set<DeviceKey> {
-    const watched = new Set<DeviceKey>();
+  public watched(): Set<ShareKey> {
+    const watched = new Set<ShareKey>();
     for (const [sharer, intent] of this.intents)
       if (intent.sharing && intent.watched) watched.add(sharer);
     return watched;
   }
 
-  public isWatched(sharer: DeviceKey): boolean {
+  public isWatched(sharer: ShareKey): boolean {
     const intent = this.intents.get(sharer);
     return intent !== undefined && intent.sharing && intent.watched;
   }
@@ -61,7 +61,7 @@ export class WatchIntents {
    * share was being watched when it ended within the grace. Stop watching
    * within the grace wins over all three.
    */
-  public shareStarted(sharer: DeviceKey, context: ShareContext): void {
+  public shareStarted(sharer: ShareKey, context: ShareContext): void {
     const before = this.intents.get(sharer);
     if (before?.sharing) return;
     const inGrace =
@@ -79,7 +79,7 @@ export class WatchIntents {
   }
 
   /** The share ends; the person stays. What the viewer did is kept for the grace. */
-  public shareEnded(sharer: DeviceKey): void {
+  public shareEnded(sharer: ShareKey): void {
     const intent = this.intents.get(sharer);
     if (!intent?.sharing) return;
     this.intents.set(sharer, {
@@ -91,13 +91,13 @@ export class WatchIntents {
     });
   }
 
-  /** The sharer left the call: everything about them is forgotten. */
-  public sharerLeft(sharer: DeviceKey): void {
+  /** The sharer left the call: everything about this share of theirs is forgotten. */
+  public sharerLeft(sharer: ShareKey): void {
     this.intents.delete(sharer);
   }
 
   /** Watch stream. Only a running share can be watched. */
-  public watch(sharer: DeviceKey): void {
+  public watch(sharer: ShareKey): void {
     const intent = this.intents.get(sharer);
     if (!intent?.sharing) return;
     intent.watched = true;
@@ -105,7 +105,7 @@ export class WatchIntents {
   }
 
   /** Stop watching: and the automatic rules leave it alone from now on. */
-  public stopWatching(sharer: DeviceKey): void {
+  public stopWatching(sharer: ShareKey): void {
     const intent = this.intents.get(sharer);
     if (!intent?.sharing) return;
     intent.watched = false;

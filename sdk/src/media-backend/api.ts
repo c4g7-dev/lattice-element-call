@@ -196,10 +196,14 @@ export interface LocalMediaBackend extends LocalMemberMedia {
   publish(
     request: PublishRequest,
   ): Promise<LocalAudioMediaTrack | LocalVideoMediaTrack>;
-  /** Removes one of our publications; a screen share takes its audio with it. */
-  unpublish(source: MediaSource): Promise<void>;
   /**
-   * Captures another screen or window for the screen share that is on, with
+   * Removes one of our publications; a screen share takes its audio with it.
+   * For a screen share, `share` says which (1 where omitted).
+   */
+  unpublish(source: MediaSource, share?: number): Promise<void>;
+  /**
+   * Captures another screen or window for the screen share that is on (the
+   * one the request's `share` names, 1 where it names none), with
    * the browser's picker, and sends it in its place on the same publication,
    * so that viewers keep watching. The share's audio carries on as it is.
    * Rejects, changing nothing, where the user cancels or nothing is shared.
@@ -210,8 +214,12 @@ export interface LocalMediaBackend extends LocalMemberMedia {
   /**
    * Changes where the audio of the screen share that is on comes from: none,
    * the system's (a new capture of the shared source for its sound), a
-   * device or a track of the application's. Rejects, leaving the audio as it
-   * was, where the new one cannot be opened.
+   * device or a track of the application's. `share` says which share (1
+   * where omitted). Rejects, leaving the audio as it was, where the new one
+   * cannot be opened.
    */
-  setScreenShareAudio(audio: false | ScreenShareAudioSource): Promise<void>;
+  setScreenShareAudio(
+    audio: false | ScreenShareAudioSource,
+    share?: number,
+  ): Promise<void>;
 }
