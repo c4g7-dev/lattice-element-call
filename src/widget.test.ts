@@ -100,6 +100,7 @@ describe("widget", () => {
       EventType.CallSDPStreamMetadataChangedPrefix,
       EventType.CallReplaces,
       EventType.CallEncryptionKeysPrefix,
+      "io.intercom.watching",
     ];
 
     expect(createRoomWidgetClientSpy.mock.calls[0][1]).toStrictEqual({

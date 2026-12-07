@@ -103,6 +103,7 @@ export function createCallFooterViewModel(
     layoutSwitchVm$: callModel.layoutSwitchVm$,
 
     sharingScreen$: callModel.sharingScreen$,
+    shareViewers$: callModel.shareViewers$,
     toggleScreenSharing$: constant(callModel.toggleScreenSharing ?? undefined),
 
     audioOutputSwitcher$: scope.behavior(
@@ -170,6 +171,7 @@ export function createLobbyFooterViewModel(
     toggleScreenSharing: undefined,
     layoutSwitchVm: null,
     sharingScreen: false,
+    shareViewers: [],
     audioOutputSwitcher: undefined,
     reactionIdentifier: undefined,
     reactionData: undefined,

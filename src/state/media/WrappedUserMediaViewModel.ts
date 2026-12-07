@@ -28,6 +28,7 @@ import {
 } from "./RemoteUserMediaViewModel.ts";
 import { createLocalScreenShare } from "./LocalScreenShareViewModel.ts";
 import { createRemoteScreenShare } from "./RemoteScreenShareViewModel.ts";
+import { type Watching } from "../watching/watching.ts";
 
 /**
  * Sorting bins defining the order in which media tiles appear in the layout.
@@ -82,7 +83,11 @@ export type WrappedUserMediaViewModel = UserMediaViewModel & {
 type WrappedUserMediaInputs = Omit<
   LocalUserMediaInputs & RemoteUserMediaInputs,
   "member"
-> & { member: LocalRTCMember | RemoteRTCMember };
+> & {
+  member: LocalRTCMember | RemoteRTCMember;
+  /** Who watches the member's screen share, and whether we do. */
+  watching: Watching;
+};
 
 export function createWrappedUserMedia(
   scope: ObservableScope,
@@ -90,6 +95,7 @@ export function createWrappedUserMedia(
     member,
     mediaDevices,
     pretendToBeDisconnected$,
+    watching,
     ...inputs
   }: WrappedUserMediaInputs,
 ): WrappedUserMediaViewModel {
@@ -115,13 +121,23 @@ export function createWrappedUserMedia(
         },
         (scope, _data$, key) => {
           const id = `${inputs.id}:${key}`;
+          const sharer = { userId: member.userId, deviceId: member.deviceId };
           return member.local
-            ? createLocalScreenShare(scope, { ...inputs, id, member })
+            ? createLocalScreenShare(scope, {
+                ...inputs,
+                id,
+                member,
+                viewers$: watching.viewers$(sharer),
+              })
             : createRemoteScreenShare(scope, {
                 ...inputs,
                 id,
                 member,
                 pretendToBeDisconnected$,
+                watched$: watching.watched$(sharer),
+                watch: () => watching.watch(sharer),
+                stopWatching: () => watching.stopWatching(sharer),
+                viewers$: watching.viewers$(sharer),
               });
         },
       ),

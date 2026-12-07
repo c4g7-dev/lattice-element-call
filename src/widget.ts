@@ -23,6 +23,7 @@ import { getUrlParams } from "./UrlParams";
 import { Config } from "./config/Config";
 import { seedSettingsFromConfig } from "./settings/settings";
 import { ElementCallReactionEventType } from "./reactions";
+import { WATCHING_EVENT_TYPE } from "./state/watching/watchProtocol";
 
 // Subset of the actions in element-web
 export enum ElementWidgetActions {
@@ -199,6 +200,8 @@ export const initializeWidget = (
         EventType.CallSDPStreamMetadataChangedPrefix,
         EventType.CallReplaces,
         EventType.CallEncryptionKeysPrefix,
+        // InterCom: who watches which screen share (state/watching)
+        WATCHING_EVENT_TYPE,
       ];
 
       const client = createRoomWidgetClient(

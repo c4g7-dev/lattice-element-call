@@ -91,6 +91,12 @@ interface Props extends ComponentProps<typeof animated.div> {
    * remote screen share's audio), for a control in the tile itself.
    */
   volumeControls?: VolumeControls;
+  /** Over the middle of the tile: a share's Watch stream, while not watched. */
+  streamPrompt?: ReactNode;
+  /** In the top corner: who sees a share. */
+  viewers?: ReactNode;
+  /** A watched share's Stop watching, among the tile's actions. */
+  stopWatching?: () => void;
 }
 
 export const MediaView: FC<Props> = ({
@@ -126,6 +132,9 @@ export const MediaView: FC<Props> = ({
   transport,
   setVideoAspectRatio: setTheirVideoAspectRatio,
   volumeControls,
+  streamPrompt,
+  viewers,
+  stopWatching,
   ...props
 }) => {
   const tileElement = useRef<HTMLDivElement | null>(null);
@@ -271,6 +280,8 @@ export const MediaView: FC<Props> = ({
           </>
         )}
         {status && <div className={styles.status}>{status}</div>}
+        {viewers && <div className={styles.viewers}>{viewers}</div>}
+        {streamPrompt}
         {/* TODO: Bring this back once encryption status is less broken */}
         {/*encryptionStatus !== EncryptionStatus.Okay && (
             <div className={styles.status}>
@@ -314,6 +325,7 @@ export const MediaView: FC<Props> = ({
         fullscreen={fullscreen}
         toggleFullscreen={toggleFullscreen}
         focusable={focusable}
+        stopWatching={stopWatching}
       />
     </animated.div>
   );

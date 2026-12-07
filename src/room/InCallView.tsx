@@ -1255,6 +1255,9 @@ export function rtcParticipationOptions(
       delegatedDelayedLeave: session.delegated_delayed_leave,
     },
     mediaQuality: config.media_quality,
+    // Others' screen shares are received only once watched: see
+    // state/watching
+    optInSources: ["screenShare", "screenShareAudio"],
     transport: customTransport.value$.value ?? undefined,
     fallbackTransport: config.livekit && {
       type: "livekit",

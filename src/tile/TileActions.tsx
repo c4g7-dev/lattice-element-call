@@ -18,6 +18,7 @@ import {
   ExitFullScreenIcon,
   FullScreenIcon,
   PopOutIcon,
+  VisibilityOffIcon,
   VolumeOffSolidIcon,
   VolumeOnSolidIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
@@ -132,6 +133,8 @@ interface Props {
   fullscreen: boolean;
   toggleFullscreen: () => void;
   focusable: boolean;
+  /** A watched share's: stops receiving it. */
+  stopWatching?: () => void;
 }
 
 /**
@@ -147,6 +150,7 @@ export const TileActions: FC<Props> = ({
   fullscreen,
   toggleFullscreen,
   focusable,
+  stopWatching,
 }) => {
   const { t } = useTranslation();
   const poppedOut = useBehavior(poppedOutIds$).has(popoutId);
@@ -184,7 +188,8 @@ export const TileActions: FC<Props> = ({
     });
   }, [video, popoutId, displayName, volume, mirror, t]);
 
-  if (video === undefined && volume === undefined) return null;
+  if (video === undefined && volume === undefined && stopWatching === undefined)
+    return null;
   const FullscreenIcon = fullscreen ? ExitFullScreenIcon : FullScreenIcon;
   return (
     // Not part of the tile's own gestures: a double click here is two clicks
@@ -196,6 +201,18 @@ export const TileActions: FC<Props> = ({
       onDoubleClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >
+      {stopWatching && (
+        <button
+          type="button"
+          aria-label={t("watching.stop")}
+          title={t("watching.stop")}
+          onClick={stopWatching}
+          tabIndex={tabIndex}
+          data-testid="tile_stop_watching"
+        >
+          <VisibilityOffIcon aria-hidden width={20} height={20} />
+        </button>
+      )}
       {volume && <TileVolume volume={volume} tabIndex={tabIndex} />}
       {video && (
         <>
