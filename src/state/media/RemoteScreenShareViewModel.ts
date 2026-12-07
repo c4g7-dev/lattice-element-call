@@ -9,7 +9,7 @@ Please see LICENSE in the repository root for full details.
 import {
   type Behavior,
   type ObservableScope,
-  trackBySource$,
+  shareTrack$,
 } from "@element-hq/matrixrtc-sdk";
 import { combineLatest, map, type Observable } from "rxjs";
 
@@ -64,12 +64,18 @@ export function createRemoteScreenShare(
     ...inputs
   }: RemoteScreenShareInputs,
 ): RemoteScreenShareViewModel {
-  const audio$ = trackBySource$(
+  const audio$ = shareTrack$(
     scope,
     inputs.member.tracks$,
     "screenShareAudio",
+    inputs.share,
   );
-  const video$ = trackBySource$(scope, inputs.member.tracks$, "screenShare");
+  const video$ = shareTrack$(
+    scope,
+    inputs.member.tracks$,
+    "screenShare",
+    inputs.share,
+  );
   const watched$ = scope.behavior(watchedInput$, false);
 
   // The share's video and its audio are received exactly while watched, the
@@ -85,7 +91,11 @@ export function createRemoteScreenShare(
     ...createBaseScreenShare(scope, inputs),
     ...createVolumeControls(scope, {
       pretendToBeDisconnected$,
-      persistKey: `screen:${inputs.userId}`,
+      // Each share of a person its own; the first keeps the key it always had
+      persistKey:
+        inputs.share === 1
+          ? `screen:${inputs.userId}`
+          : `screen:${inputs.userId}:${inputs.share}`,
       sink$: scope.behavior(
         audio$.pipe(
           map((track) => (volume: number) => track?.setVolume(volume)),

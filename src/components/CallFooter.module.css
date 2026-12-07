@@ -96,6 +96,22 @@ Please see LICENSE in the repository root for full details.
   justify-self: end;
 }
 
+/* InterCom: our shares while we send several, a row of the footer above the
+   controls: the footer is measured, so the tiles, their names and the floating
+   preview keep clear of it as of the controls, in every layout */
+.footer.withSharingBar {
+  grid-template-areas:
+    "sharingBar sharingBar sharingBar"
+    ". buttons layout";
+}
+
+.sharingBar {
+  grid-area: sharingBar;
+  justify-self: center;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+}
+
 /*First hide the logo*/
 @container element-call (max-width: 750px) {
   .logo {
@@ -117,6 +133,12 @@ Once we exceed 500 we hide everything except the buttons.
 @container element-call (max-width: 500px) {
   .footer {
     grid-template-areas: "buttons buttons buttons";
+  }
+
+  .footer.withSharingBar {
+    grid-template-areas:
+      "sharingBar sharingBar sharingBar"
+      "buttons buttons buttons";
   }
 
   .settingsOnlyShowNarrow {
@@ -157,6 +179,14 @@ Once we exceed 500 we hide everything except the buttons.
 @container element-call (max-width: 370px) {
   .shareScreen,
   .shareViewers {
+    display: none;
+  }
+
+  /* Without the share button, as without its menu */
+  .footer.withSharingBar {
+    grid-template-areas: "buttons buttons buttons";
+  }
+  .sharingBar {
     display: none;
   }
 

@@ -10,6 +10,9 @@ import {
   type DeviceKey,
   type DeviceRef,
   deviceKey,
+  type ShareKey,
+  type ShareRef,
+  shareKey,
 } from "./watchProtocol";
 
 /**
@@ -43,18 +46,34 @@ interface Member {
 }
 
 /**
+ * What one device said it watches: every share by number, or from an older
+ * app the devices whose first share it watches (`shares` null).
+ */
+interface WatchState {
+  devices: ReadonlySet<DeviceKey>;
+  shares: ReadonlySet<ShareKey> | null;
+}
+
+function stateOf(message: DecodedWatching): WatchState {
+  return {
+    devices: new Set(message.watching),
+    shares: message.shares && new Set(message.shares),
+  };
+}
+
+/**
  * What the other devices in the call said they watch, and who of them says
  * nothing at all: the answer to "who can see this share".
  */
 export class ViewerRoster {
   private readonly members = new Map<DeviceKey, Member>();
-  private readonly states = new Map<DeviceKey, ReadonlySet<DeviceKey>>();
+  private readonly states = new Map<DeviceKey, WatchState>();
   /** The devices that have sent one valid message: they speak the protocol. */
   private readonly speakers = new Set<DeviceKey>();
   private readonly departed = new Map<DeviceKey, number>();
   private readonly pending = new Map<
     DeviceKey,
-    { watching: ReadonlySet<DeviceKey>; at: number }
+    { watching: WatchState; at: number }
   >();
   private readonly selfKey: DeviceKey;
 
@@ -103,7 +122,7 @@ export class ViewerRoster {
   public receive(senderUserId: string, message: DecodedWatching): void {
     const key = deviceKey({ userId: senderUserId, deviceId: message.deviceId });
     if (key === this.selfKey) return;
-    const watching = new Set(message.watching);
+    const watching = stateOf(message);
     if (this.members.has(key) || this.departed.has(key)) {
       this.accept(key, watching);
       return;
@@ -115,7 +134,7 @@ export class ViewerRoster {
       this.pending.delete(this.pending.keys().next().value!);
   }
 
-  private accept(key: DeviceKey, watching: ReadonlySet<DeviceKey>): void {
+  private accept(key: DeviceKey, watching: WatchState): void {
     this.states.set(key, watching);
     this.speakers.add(key);
   }
@@ -159,15 +178,24 @@ export class ViewerRoster {
   }
 
   /**
-   * Who sees `sharer`'s share, one entry per person, the sharer's own user
-   * left out. `ownWatching` is what this device watches.
+   * Who sees one of `sharer`'s shares, one entry per person, the sharer's own
+   * user left out. `ownWatching` is what this device watches. `first` says
+   * whether it is the sharer's first share running now (its lowest number):
+   * an older app that says it watches the sharer means that one.
    */
   public viewersOf(
-    sharer: DeviceRef,
-    ownWatching: ReadonlySet<DeviceKey>,
+    sharer: ShareRef,
+    ownWatching: ReadonlySet<ShareKey>,
+    first: boolean,
   ): Viewer[] {
     const now = this.now();
-    const sharerKey = deviceKey(sharer);
+    const sharerDevice = deviceKey(sharer);
+    const sharerKey = shareKey(sharer);
+    const watches = (state: WatchState | undefined): boolean =>
+      state !== undefined &&
+      (state.shares !== null
+        ? state.shares.has(sharerKey)
+        : first && state.devices.has(sharerDevice));
     const people = new Map<string, { watching: boolean; older: boolean }>();
     const person = (userId: string): { watching: boolean; older: boolean } => {
       let p = people.get(userId);
@@ -181,8 +209,7 @@ export class ViewerRoster {
       person(this.self.userId).watching = true;
     for (const [key, { ref, since }] of this.members) {
       if (ref.userId === sharer.userId) continue;
-      if (this.states.get(key)?.has(sharerKey))
-        person(ref.userId).watching = true;
+      if (watches(this.states.get(key))) person(ref.userId).watching = true;
       else if (!this.speakers.has(key) && now - since >= OLDER_APP_AFTER_MS)
         person(ref.userId).older = true;
     }

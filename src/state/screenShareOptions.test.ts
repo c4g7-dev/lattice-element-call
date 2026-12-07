@@ -258,6 +258,46 @@ describe("screenShareLimitsForBudget", () => {
   });
 });
 
+describe("screenShareLimitsForBudget with several shares", () => {
+  const share = {
+    bitrate: 12_000_000,
+    framerate: 30,
+    pixels: 2560 * 1440,
+    custom: false,
+  };
+
+  test("the configuration's budget is divided between the shares", () => {
+    // 80% of 30 Mbit/s for 2 viewers is 12; two shares asking for 12 and 6
+    expect(
+      screenShareLimitsForBudget({
+        ...share,
+        viewers: 2,
+        budgetMbps: 30,
+        otherShares: [{ chosen: 6_000_000, pixels: 1920 * 1080 }],
+      }),
+    ).toEqual({ maxBitrate: 8_000_000, maxFramerate: 30, overBudget: false });
+  });
+
+  test("the server's budget is divided between the shares", () => {
+    expect(
+      screenShareLimitsForBudget({
+        ...share,
+        viewers: 2,
+        budgetMbps: 24,
+        fromServer: true,
+        otherShares: [{ chosen: 12_000_000, pixels: 2560 * 1440 }],
+      }),
+    ).toEqual({ maxBitrate: 6_000_000, maxFramerate: 30, overBudget: false });
+  });
+
+  test("with no other share, is what it always was", () => {
+    const inputs = { ...share, viewers: 3, budgetMbps: 20 };
+    expect(screenShareLimitsForBudget({ ...inputs, otherShares: [] })).toEqual(
+      screenShareLimitsForBudget(inputs),
+    );
+  });
+});
+
 describe("expectedServerShareLimit", () => {
   const screen = { width: 2560, height: 1440 };
   // Without the share's audio, which takes its part of the budget too
@@ -286,6 +326,21 @@ describe("expectedServerShareLimit", () => {
         screen,
       ),
     ).toBe(1_500_000);
+  });
+
+  test("counts the shares already on", () => {
+    // 30 Mbit/s for 3 viewers is 10, divided with a running share of 15.06
+    expect(
+      expectedServerShareLimit(
+        silent,
+        {
+          mbps: 30,
+          viewers: 3,
+          shares: [{ chosen: 15_060_000, pixels: 2560 * 1440 }],
+        },
+        screen,
+      ),
+    ).toBeCloseTo(5_000_000, -4);
   });
 
   test("says nothing where the budget leaves the share alone", () => {

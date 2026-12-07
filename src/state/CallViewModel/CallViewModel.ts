@@ -12,6 +12,7 @@ import {
   constant,
   type DisconnectReason,
   type EncryptionSystem,
+  freeShareNumber,
   generateItems,
   type LocalAudioMediaTrack,
   type LocalRTCMember,
@@ -24,6 +25,9 @@ import {
   SCREEN_SHARE_AUDIO_BITRATE,
   screenShareBitrate,
   screenShareScale,
+  screenSharesOf,
+  type ScreenShareTracks,
+  shareTrack$,
   trackBySource$,
   type TransportMetadata,
   type VideoCaptureSettings,
@@ -110,9 +114,14 @@ import {
   shareAudioMode,
   WINDOW_APP_CHOICE,
 } from "../shareAudioSink";
-import { openAppAudio, whenTrue } from "../shareAppAudio";
+import { inCaptureTurn, openAppAudio, whenTrue } from "../shareAppAudio";
 import { createShareAudioMix, mixSourceKinds } from "../shareAudioMixer";
-import { createLiveShare, createLiveShareAudio } from "../liveShare";
+import {
+  createLiveShare,
+  createLiveShareAudio,
+  setLiveShare,
+  setShareSound,
+} from "../liveShare";
 import {
   defaultShareAudioSupport,
   effectiveShareAudioMode,
@@ -376,6 +385,16 @@ interface LayoutScanState {
  *
  * (Mocking this interface should allow building a full view in all states.)
  */
+/** One of our screen shares that is on. */
+export interface OwnShare {
+  /** Its number: 1 for the first, which is published as a lone share is. */
+  share: number;
+  /** Who sees this share, "You" never among them. */
+  viewers$: Behavior<NamedViewer[]>;
+  /** Stops this share; the others go on. */
+  stop: () => void;
+}
+
 export interface CallViewModel {
   // lifecycle
   autoLeave$: Observable<AutoLeaveReason>;
@@ -403,14 +422,25 @@ export interface CallViewModel {
   // screen sharing
   /**
    * Callback to toggle screen sharing. If null, screen sharing is not possible.
+   * While several shares are on, it stops every one.
    */
   toggleScreenSharing: (() => void) | null;
   /**
    * Whether we are sharing our screen.
    */
   sharingScreen$: Behavior<boolean>;
-  /** Who sees our screen share while we share, "You" never among them. */
+  /**
+   * Who sees one of our screen shares while we share, "You" never among
+   * them: with several shares, whoever watches any of them.
+   */
   shareViewers$: Behavior<NamedViewer[]>;
+  /** Our screen shares that are on, in their order (we may send several). */
+  ownShares$: Behavior<OwnShare[]>;
+  /**
+   * Starts one more share beside those that are on; null while we share
+   * nothing, or as many as we may.
+   */
+  shareAnother$: Behavior<(() => void) | null>;
   /**
    * The last error from toggling screen sharing, until dismissed.
    */
@@ -642,10 +672,13 @@ export function createCallViewModel$(
   const camera$ = trackBySource$(scope, localTracks$, "camera") as Behavior<
     LocalVideoMediaTrack | undefined
   >;
-  const screenShare$ = trackBySource$(
+  // Our first share (we may send several), which carries the share
+  // settings' sound
+  const screenShare$ = shareTrack$(
     scope,
     localTracks$,
     "screenShare",
+    1,
   ) as Behavior<LocalVideoMediaTrack | undefined>;
 
   const processorAttached = followProcessor(
@@ -1700,11 +1733,39 @@ export function createCallViewModel$(
     filter((v) => v.playSounds),
   );
 
+  // Our own screen shares: we may send several at once, each by its number
+  const ownShares$ = scope.behavior<
+    ScreenShareTracks<LocalVideoMediaTrack, LocalAudioMediaTrack>[]
+  >(
+    localTracks$.pipe(
+      map((tracks) =>
+        screenSharesOf<LocalVideoMediaTrack, LocalAudioMediaTrack>(tracks),
+      ),
+      distinctUntilChanged(sameOwnShares),
+    ),
+  );
+  const ownShareNumbers$ = scope.behavior(
+    ownShares$.pipe(
+      map((shares) => shares.map(({ share }) => share)),
+      distinctUntilChanged(arrayShallowEquals),
+    ),
+  );
+
   /**
    * Whether we are sharing our screen: one of our tracks is a screen share.
    */
   const sharingScreen$ = scope.behavior(
-    screenShare$.pipe(map((track) => track !== undefined)),
+    ownShares$.pipe(
+      map((shares) => shares.length > 0),
+      distinctUntilChanged(),
+    ),
+  );
+  // The first share, which carries the share settings' sound
+  const firstShareOn$ = scope.behavior(
+    screenShare$.pipe(
+      map((track) => track !== undefined),
+      distinctUntilChanged(),
+    ),
   );
 
   const screenShareError$ = new BehaviorSubject<Error | null>(null);
@@ -1722,16 +1783,38 @@ export function createCallViewModel$(
     })
     .catch(() => undefined);
   scope.onEnd(() => shareCaptureCapabilities$.next(undefined));
-  // Told when the share shows another source, which is encoded anew
+  // Whether the host keeps several shares' grants apart: it is then told
+  // which share each picker is for, and asked about each share by number
+  const hostKeepsShares = (): boolean =>
+    shareCaptureCapabilities$.value?.shares === true;
+  // Told when a share shows another source, which is encoded anew
   const shareSourceChanged$ = new Subject<void>();
 
-  // How the share that is on was asked to be encoded, for the budget below
-  let screenShareSettings: VideoCaptureSettings | undefined;
-  let screenShareAudioAsked = false;
-  let screenShareBudget: ShareDiagnostics["budget"];
+  // How each share that is on was asked to be encoded, for the budget below,
+  // and whether it sends the system's sound (the picker's), which only one
+  // share may: heard twice otherwise
+  interface ShareSession {
+    settings?: VideoCaptureSettings;
+    audioAsked: boolean;
+    systemSound: boolean;
+    budget: ShareDiagnostics["budget"];
+  }
+  const shareSessions = new Map<number, ShareSession>();
+  const sendsSystemSound = (share: number): boolean =>
+    share === 1
+      ? liveShareAudio$.value === "picker"
+      : (shareSessions.get(share)?.systemSound ?? false);
+  // Whether one of our other shares sends the system's sound already
+  const systemSoundTaken = (share: number): boolean =>
+    ownShares$.value.some(
+      (other) => other.share !== share && sendsSystemSound(other.share),
+    );
   // What the server's budget lowers our tracks to, for the host's card
   const serverLimits: ServerLimits = {};
-  const startingScreenShare = (mix?: MediaStreamTrack): PublishRequest => {
+  const startingScreenShare = (
+    share: number,
+    mix?: MediaStreamTrack,
+  ): Extract<PublishRequest, { source: "screenShare" }> => {
     // The developer settings win; otherwise what the share menu says now
     const request: Extract<PublishRequest, { source: "screenShare" }> = {
       ...screenShareRequest(),
@@ -1739,11 +1822,31 @@ export function createCallViewModel$(
       ...(mix !== undefined && { audio: { kind: "track", track: mix } }),
       ...(capture.screenShare && { capture: capture.screenShare }),
     };
-    screenShareSettings = request.capture;
-    screenShareAudioAsked = request.audio !== false;
-    screenShareBudget = undefined;
+    // A further share has a sound of its own only where nobody hears it
+    // twice: the picker's (a tab's, the system's) where no other share sends
+    // the system's. The sources mixed are the first share's alone
+    // (spec-multistream.md, section 6)
+    if (share > 1) {
+      request.share = share;
+      if (typeof request.audio === "object" && request.audio.kind !== "system")
+        request.audio = false;
+    }
+    if (
+      typeof request.audio === "object" &&
+      request.audio.kind === "system" &&
+      systemSoundTaken(share)
+    )
+      request.audio = false;
+    shareSessions.set(share, {
+      settings: request.capture,
+      audioAsked: request.audio !== false,
+      systemSound:
+        typeof request.audio === "object" && request.audio.kind === "system",
+      budget: undefined,
+    });
     const choices = screenShareChoices();
     diag("screen_share_start", {
+      ...(share > 1 && { share }),
       preset: choices.preset,
       resolution: choices.resolution,
       codec: choices.codec,
@@ -1753,10 +1856,12 @@ export function createCallViewModel$(
       audio:
         mix !== undefined
           ? "mix"
-          : effectiveShareAudioMode(
-              shareAudioMode(choices.audio),
-              shareAudioSupport$.value,
-            ),
+          : share > 1 && request.audio === false
+            ? "none"
+            : effectiveShareAudioMode(
+                shareAudioMode(choices.audio),
+                shareAudioSupport$.value,
+              ),
       audioSources: mixSourceKinds(
         shareAudioMix(choices.audio, screenShareAudioMix.getValue()),
       ),
@@ -1766,18 +1871,20 @@ export function createCallViewModel$(
     return request;
   };
   const shareDiagnostics = (): ShareDiagnostics | undefined => {
-    const track = screenShare$.value;
-    const settings = screenShareSettings;
-    if (track === undefined) return undefined;
-    const size = track.dimensions();
+    // The first of our shares that is on
+    const first = ownShares$.value[0];
+    if (first === undefined) return undefined;
+    const session = shareSessions.get(first.share);
+    const settings = session?.settings;
+    const size = first.video.dimensions();
     const scale = settings ? screenShareScale(settings, size) : 1;
     return {
       expected: size && {
         width: size.width / scale,
         height: size.height / scale,
       },
-      audioExpected: screenShareAudioAsked,
-      budget: screenShareBudget,
+      audioExpected: session?.audioAsked ?? false,
+      budget: session?.budget,
     };
   };
   recordCallDiagnostics(scope, {
@@ -1796,7 +1903,7 @@ export function createCallViewModel$(
 
   // The SFU sends a copy of each of our tracks to every viewer: their
   // bitrates follow the number of viewers so that the server stays within
-  // its uplink, the share and the camera dividing what one viewer gets of us
+  // its uplink, the shares and the camera dividing what one viewer gets of us
   const budget = options.egressBudget;
   const fromServer = budget?.source === "server";
   const cameraBitrate = options.cameraBitrate;
@@ -1830,7 +1937,7 @@ export function createCallViewModel$(
       pixels: size ? size.width * size.height : PIXELS_1080P,
     };
   };
-  // What the share's audio is sent at: the picker's sound or a mix of
+  // What the first share's audio is sent at: the picker's sound or a mix of
   // sources; the silent mix of a share without sound is next to nothing
   const shareAudioBitrate$ = combineLatest([
     liveShareAudio$,
@@ -1843,97 +1950,140 @@ export function createCallViewModel$(
     ),
     distinctUntilChanged(),
   );
-  // The camera's limit last set, so that a change of the share alone does
+  // Each of our shares as the budget counts it, with what it was asked for
+  const budgetedShares = (
+    shares: ScreenShareTracks<LocalVideoMediaTrack, LocalAudioMediaTrack>[],
+  ): {
+    share: number;
+    track: LocalVideoMediaTrack;
+    settings?: VideoCaptureSettings;
+    size?: { width: number; height: number };
+    scale: number;
+    counted?: BudgetedTrack;
+  }[] =>
+    shares.map(({ share, video }) => {
+      const settings = shareSessions.get(share)?.settings;
+      const size = video.dimensions();
+      const bitrate =
+        settings && size ? screenShareBitrate(settings, size) : undefined;
+      const scale = settings && size ? screenShareScale(settings, size) : 1;
+      return {
+        share,
+        track: video,
+        settings,
+        size,
+        scale,
+        counted:
+          size !== undefined && bitrate !== undefined
+            ? {
+                chosen: bitrate,
+                pixels: (size.width * size.height) / (scale * scale),
+              }
+            : undefined,
+      };
+    });
+  // The camera's limit last set, so that a change of a share alone does
   // not set it again
   let cameraLimitSet:
     | { track: LocalVideoMediaTrack; maxBitrate: number }
     | undefined;
   if (budget !== undefined)
     combineLatest([
-      screenShare$,
+      ownShares$,
       sendingCamera$,
       viewers$,
       shareAudioBitrate$,
       shareSourceChanged$.pipe(startWith(undefined)),
     ])
       .pipe(scope.bind())
-      .subscribe(([shareTrack, cameraTrack, viewers, audio]) => {
+      .subscribe(([shares, cameraTrack, viewers, firstAudio]) => {
         const camera = budgetedCamera(cameraTrack);
-        const settings = screenShareSettings;
-        const size = shareTrack?.dimensions();
-        const bitrate =
-          settings && size ? screenShareBitrate(settings, size) : undefined;
-        const scale = settings && size ? screenShareScale(settings, size) : 1;
-        const share =
-          shareTrack !== undefined &&
-          size !== undefined &&
-          bitrate !== undefined
-            ? {
-                track: shareTrack,
-                chosen: bitrate,
-                pixels: (size.width * size.height) / (scale * scale),
-              }
-            : undefined;
-        if (shareTrack === undefined || settings === undefined)
+        const counted = budgetedShares(shares);
+        // The sound of every share: the first's as it is sent, a further
+        // one's (the picker's) at the share audio bitrate
+        const audio =
+          (shares.some(({ share }) => share === 1) ? firstAudio : 0) +
+          shares.filter(({ share, audio }) => share > 1 && audio !== undefined)
+            .length *
+            SCREEN_SHARE_AUDIO_BITRATE;
+        const first = counted[0];
+        if (first === undefined || first.settings === undefined)
           serverLimits.share = undefined;
-        if (
-          share !== undefined &&
-          settings !== undefined &&
-          size !== undefined
-        ) {
+        for (const entry of counted) {
+          const { share, settings, size, scale } = entry;
+          if (
+            entry.counted === undefined ||
+            settings === undefined ||
+            size === undefined
+          )
+            continue;
+          const otherShares = counted
+            .filter((other) => other !== entry)
+            .flatMap((other) => (other.counted ? [other.counted] : []));
           const limits = screenShareLimitsForBudget({
-            bitrate: share.chosen,
+            bitrate: entry.counted.chosen,
             framerate: settings.maxFramerate ?? 30,
-            pixels: share.pixels,
+            pixels: entry.counted.pixels,
             viewers,
             budgetMbps: budget.mbps,
             fromServer,
             custom: settings.maxBitrate !== undefined,
             camera,
+            otherShares,
             audio,
           });
           logger.info(
-            `Screen share for ${viewers} viewer(s) within the ${budget.source}'s ${budget.mbps} Mbps${camera ? ", beside the camera" : ""}: ${limits.maxBitrate} bps, ${limits.maxFramerate} fps`,
+            `Screen share${share > 1 ? ` ${share}` : ""} for ${viewers} viewer(s) within the ${budget.source}'s ${budget.mbps} Mbps${camera ? ", beside the camera" : ""}${otherShares.length > 0 ? `, beside ${otherShares.length} other share(s)` : ""}: ${limits.maxBitrate} bps, ${limits.maxFramerate} fps`,
           );
-          screenShareBudget = {
+          const shareBudget = {
             mbps: budget.mbps,
             source: budget.source,
             viewers,
             maxBitrate: limits.maxBitrate,
             maxFramerate: limits.maxFramerate,
           };
-          serverLimits.share =
-            fromServer && limits.maxBitrate < share.chosen
-              ? limits.maxBitrate
-              : undefined;
+          const session = shareSessions.get(share);
+          if (session) session.budget = shareBudget;
+          if (entry === first)
+            serverLimits.share =
+              fromServer && limits.maxBitrate < entry.counted.chosen
+                ? limits.maxBitrate
+                : undefined;
           diag("budget", {
-            ...screenShareBudget,
-            uncappedBitrate: share.chosen,
+            ...(share > 1 && { share }),
+            ...shareBudget,
+            uncappedBitrate: entry.counted.chosen,
             overBudget: limits.overBudget,
             width: size.width / scale,
             height: size.height / scale,
             cameraBitrate: camera?.chosen,
             audioBitrate: audio,
+            ...(otherShares.length > 0 && { otherShares: otherShares.length }),
           });
-          share.track.setEncodingLimits(limits).catch((e) => {
+          entry.track.setEncodingLimits(limits).catch((e) => {
             logger.error("Failed to change the screen share's encoding", e);
           });
         }
         // The server's budget caps the camera's full layer, which divides
-        // it with the share
+        // it with the shares
         if (!fromServer) return;
         if (cameraTrack === undefined || camera === undefined) {
           serverLimits.camera = undefined;
           cameraLimitSet = undefined;
           return;
         }
+        const sharesCounted = counted.flatMap((entry) =>
+          entry.counted ? [entry.counted] : [],
+        );
+        const [firstCounted, ...otherCounted] = sharesCounted;
         const maxBitrate =
           serverMemberBudget({
             viewers,
             budgetMbps: budget.mbps,
-            share: share && { chosen: share.chosen, pixels: share.pixels },
+            share: firstCounted,
+            otherShares: otherCounted,
             camera,
-            audio: share ? audio : 0,
+            audio: firstCounted ? audio : 0,
           }).camera ?? camera.chosen;
         serverLimits.camera =
           maxBitrate < camera.chosen ? maxBitrate : undefined;
@@ -1948,30 +2098,36 @@ export function createCallViewModel$(
           viewers,
           maxBitrate,
           chosenBitrate: camera.chosen,
-          beside: share ? "share" : "nothing",
+          beside: firstCounted ? "share" : "nothing",
+          ...(otherCounted.length > 0 && { shares: sharesCounted.length }),
         });
         cameraTrack.setEncodingLimits({ maxBitrate }).catch((e) => {
           logger.error("Failed to change the camera's encoding", e);
         });
       });
-  // The share dialog says what a share would get with the viewers there are
-  // and the camera as it is
+  // The share dialog says what a share would get with the viewers there are,
+  // the camera as it is and the shares already on
   if (fromServer) {
-    combineLatest([viewers$, sendingCamera$])
+    combineLatest([viewers$, sendingCamera$, ownShares$])
       .pipe(scope.bind())
-      .subscribe(([viewers, cameraTrack]) => {
+      .subscribe(([viewers, cameraTrack, shares]) => {
+        const running = budgetedShares(shares).flatMap((entry) =>
+          entry.counted ? [entry.counted] : [],
+        );
         setServerShareBudget({
           mbps: budget.mbps,
           viewers,
           camera: budgetedCamera(cameraTrack),
+          ...(running.length > 0 && { shares: running }),
         });
       });
     scope.onEnd(() => setServerShareBudget(null));
   }
-  // Unless it is the picker's own, a share's audio is a mix made here: one
-  // track for as long as the share is on, with the sources and their gains
-  // following the settings, so that they can change without republishing.
-  // An app's sound (Windows) is a capture the host arms, once a share is on
+  // Unless it is the picker's own, the first share's audio is a mix made
+  // here: one track for as long as the share is on, with the sources and
+  // their gains following the settings, so that they can change without
+  // republishing. An app's sound (Windows) is a capture the host arms, once
+  // a share is on
   const shareCapture = hostBridge.shareCapture;
   const openApp =
     shareCapture?.prepareAppAudio === undefined
@@ -1979,86 +2135,233 @@ export function createCallViewModel$(
       : async (app: string, signal: AbortSignal): Promise<MediaStream> =>
           openAppAudio(shareCapture, app, {
             signal,
-            whenShared: async (s) => whenTrue(sharingScreen$, s),
+            whenShared: async (s) => whenTrue(firstShareOn$, s),
           });
   const {
     start: startShareAudioMix,
     end: endShareAudioMix,
     refresh: refreshShareAudioMix,
   } = createShareAudioMix(scope, hostBridge.shareAudio, undefined, openApp);
-  sharingScreen$.pipe(pairwise(), scope.bind()).subscribe(([was, is]) => {
+  firstShareOn$.pipe(pairwise(), scope.bind()).subscribe(([was, is]) => {
     if (was && !is) endShareAudioMix();
   });
   scope.onEnd(endShareAudioMix);
-  // InterCom: the audio of the share that is on switches between none, the
-  // system's and the mix; the share shows another source on request, and a
+  // InterCom: the audio of the first share switches between none, the
+  // system's and the mix; each share shows another source on request, and a
   // screen whose frames come sideways is turned
   createLiveShareAudio(scope, {
-    sharing$: sharingScreen$,
+    sharing$: firstShareOn$,
     support$: shareAudioSupport$,
     host: hostBridge.shareCapture,
     setAudio: async (audio) => rtcParticipation.setScreenShareAudio(audio),
     startMix: () => startShareAudioMix(false),
     endMix: endShareAudioMix,
   });
-  createLiveShare(scope, {
-    screenShare$,
-    host: hostBridge.shareCapture,
-    changeSource: async () =>
-      rtcParticipation.changeScreenShareSource({
-        source: "screenShare",
-        audio: false,
-        capture: screenShareSettings,
-      }),
-    sourceChanged: shareSourceChanged$,
-    // The shared window's app is another one now, or none for a screen
-    onSourceSwapped: () => refreshShareAudioMix([WINDOW_APP_CHOICE]),
-  });
+  // A capture that opens the picker while several shares are about: told to
+  // the host that keeps them apart (a picker it is not told of is the first
+  // share's) and taken in turn with the captures it arms, so that a grant
+  // armed for one share never answers another's picker. One share alone
+  // captures as it always did
+  const inShareCapture = async <T>(
+    share: number,
+    capture: () => Promise<T>,
+  ): Promise<T> =>
+    hostKeepsShares() &&
+    (share > 1 || ownShares$.value.some((other) => other.share !== share))
+      ? inCaptureTurn(async () => {
+          if (share > 1) await shareCapture?.beginCapture?.(share);
+          return capture();
+        })
+      : capture();
+  // A further share's sound, turned on or off while it runs: the system's,
+  // which the host that keeps shares apart gives without its picker
+  const followShareSound = (
+    shareScope: ObservableScope,
+    share: number,
+  ): void => {
+    let busy = false;
+    let failed = false;
+    const publish = (): void => {
+      const running = ownShares$.value.find((s) => s.share === share);
+      if (running === undefined) return;
+      const available =
+        !hostKeepsShares() || shareAudioSupport$.value.systemAudio !== "live"
+          ? "unsupported"
+          : systemSoundTaken(share)
+            ? "taken"
+            : "yes";
+      setShareSound(share, {
+        on: running.audio !== undefined,
+        available,
+        busy,
+        failed,
+        set: (on) => {
+          if (busy) return;
+          busy = true;
+          failed = false;
+          publish();
+          diag("share_audio_live", { share, step: on ? "system" : "remove" });
+          (on
+            ? inCaptureTurn(async () => {
+                if (systemSoundTaken(share))
+                  throw new Error("Another share sends the system's sound");
+                if (!(await shareCapture?.prepareSystemAudio(share)))
+                  throw new Error(
+                    "The host cannot capture the system's sound now",
+                  );
+                await rtcParticipation.setScreenShareAudio(
+                  { kind: "system" },
+                  share,
+                );
+              })
+            : rtcParticipation.setScreenShareAudio(false, share)
+          )
+            .then(() => {
+              const session = shareSessions.get(share);
+              if (session) session.systemSound = on;
+            })
+            .catch((e: unknown) => {
+              failed = true;
+              logger.warn(`Could not change the sound of share ${share}`, e);
+            })
+            .finally(() => {
+              busy = false;
+              publish();
+            });
+        },
+      });
+    };
+    combineLatest([ownShares$, shareAudioSupport$])
+      .pipe(shareScope.bind())
+      .subscribe(publish);
+    shareScope.onEnd(() => setShareSound(share, null));
+  };
+  const ownShareItems$ = scope.behavior<OwnShare[]>(
+    ownShareNumbers$.pipe(
+      generateItems(
+        "CallViewModel ownShares",
+        function* (numbers) {
+          for (const share of numbers) yield { keys: [share], data: undefined };
+        },
+        (shareScope, _data$, share): OwnShare => {
+          createLiveShare(shareScope, {
+            screenShare$: shareTrack$(
+              shareScope,
+              localTracks$,
+              "screenShare",
+              share,
+            ) as Behavior<LocalVideoMediaTrack | undefined>,
+            // A host from before several shares knows only the last one's
+            host:
+              share === 1 || hostKeepsShares()
+                ? hostBridge.shareCapture
+                : undefined,
+            ...(share > 1 && { share }),
+            publish: (controls) => setLiveShare(share, controls),
+            changeSource: async () =>
+              inShareCapture(share, async () =>
+                rtcParticipation.changeScreenShareSource({
+                  source: "screenShare",
+                  ...(share > 1 && { share }),
+                  audio: false,
+                  capture: shareSessions.get(share)?.settings,
+                }),
+              ),
+            sourceChanged: shareSourceChanged$,
+            // The shared window's app is another one now, or none for a screen
+            onSourceSwapped:
+              share === 1
+                ? (): void => refreshShareAudioMix([WINDOW_APP_CHOICE])
+                : undefined,
+          });
+          if (share > 1) followShareSound(shareScope, share);
+          shareScope.onEnd(() => shareSessions.delete(share));
+          return {
+            share,
+            viewers$: shareScope.behavior(
+              watching.viewers$({ userId, deviceId, share }),
+              [],
+            ),
+            stop: (): void => stopShare(share),
+          };
+        },
+      ),
+    ),
+    [],
+  );
+
+  const canShare = !(
+    hideScreensharing || !("getDisplayMedia" in (navigator.mediaDevices ?? {}))
+  );
+  /** Starts one of our shares, by its number. */
+  const startShare = (share: number): void => {
+    const mix =
+      share === 1
+        ? startShareAudioMix(
+            shareAudioSupport$.value.systemAudio !== "none" &&
+              !systemSoundTaken(1),
+          )
+        : undefined;
+    const request = startingScreenShare(share, mix);
+    inShareCapture(share, async () => rtcParticipation.publish(request))
+      .then((started) =>
+        diag("screen_share_published", {
+          ...(share > 1 && { share }),
+          sid: started.id,
+          capture: "dimensions" in started && started.dimensions(),
+        }),
+      )
+      .catch((e: unknown) => {
+        if (share === 1) endShareAudioMix();
+        shareFailed(e, "start", share);
+      });
+  };
+  /** Stops one of our shares, by its number; the others go on. */
+  const stopShare = (share: number): void => {
+    diag("screen_share_stop", { by: "user", ...(share > 1 && { share }) });
+    rtcParticipation
+      .unpublish("screenShare", share)
+      .catch((e: unknown) => shareFailed(e, "stop", share));
+  };
+  const shareFailed = (
+    e: unknown,
+    phase: "start" | "stop",
+    share: number,
+  ): void => {
+    diag("screen_share_error", {
+      ...(share > 1 && { share }),
+      phase,
+      cancelled: isPermissionDenied(e),
+      error: describeError(e),
+    });
+    logger.error(`Screen share ${phase} failed`, e);
+    // The user closing the picker is not an error worth showing
+    if (isPermissionDenied(e)) return;
+    screenShareError$.next(e instanceof Error ? e : new Error(String(e)));
+  };
 
   /**
    * Callback to toggle screen sharing. If null, screen sharing is not possible:
-   * the platform cannot capture a screen, or the host hides the button.
+   * the platform cannot capture a screen, or the host hides the button. While
+   * several shares are on, it stops all of them.
    */
-  const toggleScreenSharing =
-    hideScreensharing || !("getDisplayMedia" in (navigator.mediaDevices ?? {}))
-      ? null
-      : (): void => {
-          const track = screenShare$.value;
-          if (track !== undefined) diag("screen_share_stop", { by: "user" });
-          (track === undefined
-            ? rtcParticipation
-                .publish(
-                  startingScreenShare(
-                    startShareAudioMix(
-                      shareAudioSupport$.value.systemAudio !== "none",
-                    ),
-                  ),
-                )
-                .then((started) =>
-                  diag("screen_share_published", {
-                    sid: started.id,
-                    capture: "dimensions" in started && started.dimensions(),
-                  }),
-                )
-            : rtcParticipation.unpublish("screenShare")
-          ).catch((e: unknown) => {
-            if (track === undefined) endShareAudioMix();
-            diag("screen_share_error", {
-              phase: track === undefined ? "start" : "stop",
-              cancelled: isPermissionDenied(e),
-              error: describeError(e),
-            });
-            logger.error(
-              `Screen share ${track === undefined ? "start" : "stop"} failed`,
-              e,
-            );
-            // The user closing the picker is not an error worth showing
-            if (isPermissionDenied(e)) return;
-            screenShareError$.next(
-              e instanceof Error ? e : new Error(String(e)),
-            );
-          });
-        };
+  const toggleScreenSharing = !canShare
+    ? null
+    : (): void => {
+        const running = ownShares$.value;
+        if (running.length === 0) startShare(1);
+        else for (const { share } of running) stopShare(share);
+      };
+  /** One more share beside those that are on, while there is room for one. */
+  const shareAnother$ = scope.behavior(
+    ownShareNumbers$.pipe(
+      map((numbers) => {
+        if (!canShare || numbers.length === 0) return null;
+        const next = freeShareNumber(numbers);
+        return next === undefined ? null : (): void => startShare(next);
+      }),
+    ),
+  );
 
   // Tell the host and the analytics about the user's joins and leaves. The
   // participation is joined by the time the view model is built on it
@@ -2100,7 +2403,12 @@ export function createCallViewModel$(
     leave,
     toggleScreenSharing: toggleScreenSharing,
     sharingScreen$: sharingScreen$,
-    shareViewers$: scope.behavior(watching.viewers$({ userId, deviceId }), []),
+    shareViewers$: scope.behavior(
+      watching.deviceViewers$({ userId, deviceId }),
+      [],
+    ),
+    ownShares$: ownShareItems$,
+    shareAnother$,
     camera$,
 
     tapScreen: (): void => screenTap$.next(),
@@ -2160,6 +2468,24 @@ export function createCallViewModel$(
 }
 
 /** Whether an error, or the browser error the SDK wrapped, is the user saying no. */
+/**
+ * Whether our shares are the same as far as the view model cares: the same
+ * numbers and pictures, and a further share's sound there or not (the
+ * first's is followed on its own).
+ */
+function sameOwnShares<T extends ScreenShareTracks>(a: T[], b: T[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (x, i) =>
+        x.share === b[i].share &&
+        x.video === b[i].video &&
+        (x.share === 1 ||
+          (x.audio === undefined) === (b[i].audio === undefined)),
+    )
+  );
+}
+
 function isPermissionDenied(e: unknown): boolean {
   const cause = e instanceof Error && e.cause !== undefined ? e.cause : e;
   return cause instanceof DOMException && cause.name === "NotAllowedError";

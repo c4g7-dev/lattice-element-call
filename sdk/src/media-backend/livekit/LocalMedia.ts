@@ -54,7 +54,13 @@ import {
   participantSourcesEqual,
 } from "./LivekitMemberMedia";
 import { livekitSources } from "./LivekitMediaTrack";
-import { type DesiredMedia, Publisher } from "./Publisher";
+import {
+  type DesiredMedia,
+  desiredKey,
+  Publisher,
+  shareOfRequest,
+} from "./Publisher";
+import { shareOfTrackName } from "../../utils/shares";
 import { toMediaConnectionState } from "./connectionState";
 
 interface Props {
@@ -112,9 +118,14 @@ export function createLivekitLocalMedia({
     ),
   );
 
+  const keyOf = (request: PublishRequest): string =>
+    desiredKey(
+      request.source,
+      request.source === "screenShare" ? shareOfRequest(request) : 1,
+    );
   const desired: DesiredMedia = new Map(
     initialRequests.map((request) => [
-      request.source,
+      keyOf(request),
       { request, enabled: true },
     ]),
   );
@@ -165,13 +176,14 @@ export function createLivekitLocalMedia({
   const setEnabled = async (
     source: MediaSource,
     enabled: boolean,
+    share = 1,
   ): Promise<boolean> => {
-    const wanted = desired.get(source);
+    const wanted = desired.get(desiredKey(source, share));
     if (wanted) wanted.enabled = enabled;
     // Without a publisher the request waits for the tracks to be created
     const publisher = publisher$.value;
     if (publisher === null) return enabled;
-    const result = await publisher.setEnabled(source, enabled);
+    const result = await publisher.setEnabled(source, enabled, share);
     if (wanted && result !== enabled) wanted.enabled = result;
     return result;
   };
@@ -186,25 +198,30 @@ export function createLivekitLocalMedia({
   const publish = async (
     request: PublishRequest,
   ): Promise<LocalAudioMediaTrack | LocalVideoMediaTrack> => {
-    desired.set(request.source, { request, enabled: true });
+    const key = keyOf(request);
+    const share =
+      request.source === "screenShare" ? shareOfRequest(request) : 1;
+    desired.set(key, { request, enabled: true });
     const publisher = publisher$.value;
     try {
       // Before the start, the publisher publishes everything desired itself
       const publication =
         (publisher?.started ? await publisher.publish(request) : undefined) ??
-        (await firstValueFrom(publication$(participant$, request.source)));
+        (await firstValueFrom(
+          publication$(participant$, request.source, share),
+        ));
       return await firstValueFrom(trackWithId$(tracks$, publication.trackSid));
     } catch (e) {
-      desired.delete(request.source);
+      desired.delete(key);
       throw toMatrixRTCError(e);
     }
   };
 
-  const unpublish = async (source: MediaSource): Promise<void> => {
+  const unpublish = async (source: MediaSource, share = 1): Promise<void> => {
     const published = publishedSource(source);
     if (published === undefined) return;
-    desired.delete(published);
-    await publisher$.value?.unpublish(published);
+    desired.delete(desiredKey(published, share));
+    await publisher$.value?.unpublish(published, share);
   };
 
   const changeScreenShareSource = async (
@@ -218,15 +235,16 @@ export function createLivekitLocalMedia({
 
   const setScreenShareAudio = async (
     audio: false | ScreenShareAudioSource,
+    share = 1,
   ): Promise<void> => {
     const publisher = publisher$.value;
     if (!publisher)
       throw new MatrixRTCError(
         "There is no screen share to change the audio of",
       );
-    await publisher.setScreenShareAudio(audio);
+    await publisher.setScreenShareAudio(audio, share);
     // A reconnection publishes the share with the audio it has now
-    const wanted = desired.get("screenShare");
+    const wanted = desired.get(desiredKey("screenShare", share));
     if (wanted?.request.source === "screenShare")
       wanted.request = { ...wanted.request, audio };
   };
@@ -269,11 +287,23 @@ function participantAndRoom$(
   );
 }
 
-/** The publication of a source, once the current participant has made it. */
+/** The publication of a source (a screen share's: of that share), once the current participant has made it. */
 function publication$(
   participant$: Behavior<LocalParticipant | null>,
   source: MediaSource,
+  share = 1,
 ): Observable<LocalTrackPublication> {
+  const livekitSource = livekitSources[source];
+  const find = (
+    participant: LocalParticipant,
+  ): LocalTrackPublication | undefined =>
+    source === "screenShare" || source === "screenShareAudio"
+      ? [...participant.trackPublications.values()].find(
+          (publication) =>
+            publication.source === livekitSource &&
+            shareOfTrackName(source, publication.trackName) === share,
+        )
+      : participant.getTrackPublication(livekitSource);
   return participant$.pipe(
     switchMap((participant) =>
       participant === null
@@ -281,9 +311,7 @@ function publication$(
         : observeParticipantEvents(
             participant,
             ParticipantEvent.LocalTrackPublished,
-          ).pipe(
-            map(() => participant.getTrackPublication(livekitSources[source])),
-          ),
+          ).pipe(map(() => find(participant))),
     ),
     filter((publication) => publication !== undefined),
   );

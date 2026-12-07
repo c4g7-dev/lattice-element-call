@@ -205,6 +205,76 @@ describe("serverMemberBudget", () => {
   });
 });
 
+describe("serverMemberBudget with several shares", () => {
+  const share = { chosen: 6_000_000, pixels: PIXELS_1080P };
+  const camera = { chosen: 1_000_000, pixels: 1280 * 720 };
+
+  test("divides with the camera as one more track, each above its floor", () => {
+    // 8 Mbit/s a viewer: in proportion the camera would get 0.62, below its
+    // 0.67 floor, so it keeps the floor and the shares divide the rest
+    expect(
+      serverMemberBudget({
+        share,
+        otherShares: [share],
+        camera,
+        viewers: 1,
+        budgetMbps: 8,
+      }),
+    ).toEqual({
+      share: 3_666_667,
+      otherShares: [3_666_667],
+      camera: 666_667,
+    });
+  });
+
+  test("leaves them alone when the budget holds them all", () => {
+    expect(
+      serverMemberBudget({
+        share,
+        otherShares: [share, share],
+        camera,
+        viewers: 2,
+        budgetMbps: 100,
+      }),
+    ).toEqual({
+      share: 6_000_000,
+      otherShares: [6_000_000, 6_000_000],
+      camera: 1_000_000,
+    });
+  });
+
+  test("takes every share's sound off first", () => {
+    expect(
+      serverMemberBudget({
+        share,
+        otherShares: [share],
+        audio: 2 * 192_000,
+        viewers: 1,
+        budgetMbps: 6.384,
+      }),
+    ).toEqual({ share: 3_000_000, otherShares: [3_000_000] });
+  });
+
+  test("with one share, is what it always was", () => {
+    const one = serverMemberBudget({
+      share,
+      camera,
+      viewers: 3,
+      budgetMbps: 12,
+    });
+    expect(
+      serverMemberBudget({
+        share,
+        otherShares: [],
+        camera,
+        viewers: 3,
+        budgetMbps: 12,
+      }),
+    ).toEqual(one);
+    expect(one).not.toHaveProperty("otherShares");
+  });
+});
+
 describe("serverShareBudget$", () => {
   afterEach(() => setServerShareBudget(null));
 
@@ -216,5 +286,9 @@ describe("serverShareBudget$", () => {
     // The same again is no news
     setServerShareBudget({ mbps: 80, viewers: 3 });
     expect(serverShareBudget$.value).toBe(before);
+    // A share that starts is
+    const running = [{ chosen: 6_000_000, pixels: 1920 * 1080 }];
+    setServerShareBudget({ mbps: 80, viewers: 3, shares: running });
+    expect(serverShareBudget$.value?.shares).toEqual(running);
   });
 });

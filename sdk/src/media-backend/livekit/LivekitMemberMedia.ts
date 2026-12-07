@@ -86,7 +86,11 @@ export function createLocalLivekitMemberMedia(
   scope: ObservableScope,
   source$: Behavior<ParticipantSource<LocalParticipant>>,
   encryptionSystem: EncryptionSystem,
-  setEnabled: (source: MediaSource, enabled: boolean) => Promise<boolean>,
+  setEnabled: (
+    source: MediaSource,
+    enabled: boolean,
+    share?: number,
+  ) => Promise<boolean>,
 ): LocalMemberMedia {
   return {
     tracks$: memberTracks$(

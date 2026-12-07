@@ -97,13 +97,29 @@ export function missingSourceName(id: string): string | undefined {
 export type ShareDialog = "settings" | "audio" | null;
 
 const shareDialogSubject$ = new BehaviorSubject<ShareDialog>(null);
+const editedShareSubject$ = new BehaviorSubject<number>(1);
 /**
  * Which of the share's dialogs is open. Kept here and not in the button that
  * opens them, as the host's buttons and shortcuts open them too.
  */
 export const shareDialog$ = shareDialogSubject$;
 export function setShareDialog(dialog: ShareDialog): void {
+  // Closed, Edit stream is about the first share again the next time
+  if (dialog === null && editedShareSubject$.value !== 1)
+    editedShareSubject$.next(1);
   if (shareDialogSubject$.value !== dialog) shareDialogSubject$.next(dialog);
+}
+
+/**
+ * Which of our shares the "audio" dialog (Edit stream) is about, by number:
+ * the first unless one of the others was asked for.
+ */
+export const editedShare$ = editedShareSubject$;
+
+/** Opens Edit stream for one of our shares. */
+export function editShare(share: number): void {
+  if (editedShareSubject$.value !== share) editedShareSubject$.next(share);
+  setShareDialog("audio");
 }
 
 /**

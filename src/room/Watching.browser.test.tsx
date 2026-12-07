@@ -153,7 +153,11 @@ describe("a screen share in a call of four", () => {
         content: encodeWatching(
           rtcSession.room.roomId,
           { userId: from.userId, deviceId: from.deviceId },
-          watching.map((m) => ({ userId: m.userId, deviceId: m.deviceId })),
+          watching.map((m) => ({
+            userId: m.userId,
+            deviceId: m.deviceId,
+            share: 1,
+          })),
         ),
       });
       event.makeEncrypted(EventType.RoomMessageEncrypted, {}, "", "");

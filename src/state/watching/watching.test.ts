@@ -42,6 +42,7 @@ import { OLDER_APP_AFTER_MS } from "./viewerRoster";
 import {
   type DeviceRef,
   encodeWatching,
+  type ShareRef,
   WATCHING_EVENT_TYPE,
   type WatchingContent,
 } from "./watchProtocol";
@@ -58,6 +59,8 @@ const me = { userId: "@me:example.org", deviceId: "MINE" };
 const bob = { userId: "@bob:example.org", deviceId: "BOB" };
 const carol = { userId: "@carol:example.org", deviceId: "CAROL" };
 const dave = { userId: "@dave:example.org", deviceId: "DAVE" };
+/** A device's first share, the only one before several. */
+const first = (device: DeviceRef): ShareRef => ({ ...device, share: 1 });
 
 const names: Record<string, string> = {
   [me.userId]: "Morgan",
@@ -79,16 +82,23 @@ class FakeMember {
     return this.ref.deviceId;
   }
   public share(on: boolean): void {
-    this.tracks$.next(
-      on
-        ? [mockAudioTrack(), mockVideoTrack({ source: "screenShare" })]
-        : [mockAudioTrack()],
-    );
+    this.shares(on ? [1] : []);
+  }
+  /** Runs these shares, by number, and no other. */
+  public shares(numbers: number[]): void {
+    this.tracks$.next([
+      mockAudioTrack(),
+      ...numbers.map((share) =>
+        mockVideoTrack({ source: "screenShare", share }),
+      ),
+    ]);
   }
 }
 
+type LocalMember = RTCMember & { tracks$: BehaviorSubject<MockTracks> };
+
 let client: EventEmitter & { encryptAndSendToDevice: Mock };
-let localMember$: BehaviorSubject<RTCMember | null>;
+let localMember$: BehaviorSubject<LocalMember | null>;
 let remoteMembers$: BehaviorSubject<RemoteRTCMember[]>;
 let automatic$: BehaviorSubject<boolean>;
 let members: Map<string, FakeMember>;
@@ -99,7 +109,7 @@ beforeEach(() => {
   client = Object.assign(new EventEmitter(), {
     encryptAndSendToDevice: vi.fn(async () => Promise.resolve()),
   });
-  localMember$ = new BehaviorSubject<RTCMember | null>(null);
+  localMember$ = new BehaviorSubject<LocalMember | null>(null);
   remoteMembers$ = new BehaviorSubject<RemoteRTCMember[]>([]);
   automatic$ = new BehaviorSubject(false);
   members = new Map();
@@ -137,12 +147,15 @@ function setMembers(...refs: DeviceRef[]): FakeMember[] {
   return list;
 }
 
-function join(): void {
-  localMember$.next({
+function join(): LocalMember {
+  const member = {
     userId: me.userId,
     deviceId: me.deviceId,
     displayName$: new BehaviorSubject(names[me.userId]),
-  } as unknown as RTCMember);
+    tracks$: new BehaviorSubject<MockTracks>([mockAudioTrack()]),
+  } as unknown as LocalMember;
+  localMember$.next(member);
+  return member;
 }
 
 function receive(
@@ -160,14 +173,33 @@ function receive(
   client.emit(ClientEvent.ToDeviceEvent, event);
 }
 
+// What a device of this round says it watches: the first shares of these
 const says = (from: DeviceRef, ...watching: DeviceRef[]): void =>
-  receive(from, encodeWatching(room, from, watching));
+  receive(from, encodeWatching(room, from, watching.map(first)));
+
+// What an older device (round 23) says: devices only
+const saysOld = (from: DeviceRef, ...watching: DeviceRef[]): void =>
+  receive(from, {
+    v: 1,
+    room_id: room,
+    device_id: from.deviceId,
+    watching: watching.map((d) => ({
+      user_id: d.userId,
+      device_id: d.deviceId,
+    })),
+  });
 
 function latest<T>(observable$: Observable<T>): () => T {
   let value: T | undefined;
   const sub = observable$.subscribe((v) => (value = v));
   onTestFinished(() => sub.unsubscribe());
   return () => value as T;
+}
+
+function sentShares(): number[][] {
+  return client.encryptAndSendToDevice.mock.calls.map(([, , content]) =>
+    (content as WatchingContent).shares.map((e) => e.share),
+  );
 }
 
 function sent(): { to: DeviceRef[]; watching: DeviceRef[] }[] {
@@ -194,12 +226,12 @@ describe("which shares are received", () => {
     const watching = start();
     const [bobMember] = setMembers(bob, carol);
     join();
-    const watched = latest(watching.watched$(bob));
+    const watched = latest(watching.watched$(first(bob)));
     bobMember.share(true);
     expect(watched()).toBe(false);
-    watching.watch(bob);
+    watching.watch(first(bob));
     expect(watched()).toBe(true);
-    watching.stopWatching(bob);
+    watching.stopWatching(first(bob));
     expect(watched()).toBe(false);
   });
 
@@ -208,7 +240,7 @@ describe("which shares are received", () => {
     const [bobMember] = setMembers(bob);
     join();
     bobMember.share(true);
-    expect(latest(watching.watched$(bob))()).toBe(true);
+    expect(latest(watching.watched$(first(bob)))()).toBe(true);
   });
 
   test("with another device of ours in the call, two people is still two", () => {
@@ -216,7 +248,7 @@ describe("which shares are received", () => {
     const [bobMember] = setMembers(bob, { ...me, deviceId: "MYPHONE" });
     join();
     bobMember.share(true);
-    expect(latest(watching.watched$(bob))()).toBe(true);
+    expect(latest(watching.watched$(first(bob)))()).toBe(true);
   });
 
   test("with the setting on, every share is watched", () => {
@@ -226,8 +258,8 @@ describe("which shares are received", () => {
     join();
     bobMember.share(true);
     carolMember.share(true);
-    expect(latest(watching.watched$(bob))()).toBe(true);
-    expect(latest(watching.watched$(carol))()).toBe(true);
+    expect(latest(watching.watched$(first(bob)))()).toBe(true);
+    expect(latest(watching.watched$(first(carol)))()).toBe(true);
   });
 
   test("a share running at our join appears like any other", () => {
@@ -236,7 +268,7 @@ describe("which shares are received", () => {
     automatic$.next(true);
     const watching = start();
     join();
-    expect(latest(watching.watched$(bob))()).toBe(true);
+    expect(latest(watching.watched$(first(bob)))()).toBe(true);
   });
 
   test("turning the setting on watches the running shares", () => {
@@ -244,7 +276,7 @@ describe("which shares are received", () => {
     const [bobMember] = setMembers(bob, carol);
     join();
     bobMember.share(true);
-    const watched = latest(watching.watched$(bob));
+    const watched = latest(watching.watched$(first(bob)));
     expect(watched()).toBe(false);
     automatic$.next(true);
     expect(watched()).toBe(true);
@@ -255,8 +287,8 @@ describe("which shares are received", () => {
     const [bobMember] = setMembers(bob, carol);
     join();
     bobMember.share(true);
-    watching.watch(bob);
-    const watched = latest(watching.watched$(bob));
+    watching.watch(first(bob));
+    const watched = latest(watching.watched$(first(bob)));
     bobMember.share(false);
     expect(watched()).toBe(false);
     await flush(REWATCH_GRACE_MS / 2);
@@ -269,8 +301,8 @@ describe("which shares are received", () => {
     const [bobMember] = setMembers(bob, carol);
     join();
     bobMember.share(true);
-    watching.watch(bob);
-    const watched = latest(watching.watched$(bob));
+    watching.watch(first(bob));
+    const watched = latest(watching.watched$(first(bob)));
     setMembers(carol);
     expect(watched()).toBe(false);
     setMembers(bob, carol);
@@ -283,7 +315,7 @@ describe("what we tell", () => {
     const watching = start();
     const [bobMember] = setMembers(bob, carol);
     bobMember.share(true);
-    watching.watch(bob);
+    watching.watch(first(bob));
     await flush(5_000);
     expect(client.encryptAndSendToDevice).not.toHaveBeenCalled();
   });
@@ -331,15 +363,15 @@ describe("what we tell", () => {
     client.encryptAndSendToDevice.mockClear();
     bobMember.share(true);
     carolMember.share(true);
-    watching.watch(bob);
+    watching.watch(first(bob));
     await flush(100);
-    watching.watch(carol);
+    watching.watch(first(carol));
     await flush(SEND_DEBOUNCE_MS);
     expect(sent()).toEqual([
       { to: [bob, carol, dave], watching: [bob, carol] },
     ]);
     client.encryptAndSendToDevice.mockClear();
-    watching.stopWatching(bob);
+    watching.stopWatching(first(bob));
     await flush(SEND_DEBOUNCE_MS);
     expect(sent()).toEqual([{ to: [bob, carol, dave], watching: [carol] }]);
   });
@@ -349,7 +381,7 @@ describe("what we tell", () => {
     const [bobMember] = setMembers(bob, carol);
     join();
     bobMember.share(true);
-    watching.watch(bob);
+    watching.watch(first(bob));
     await flush(APPEARED_BATCH_MS);
     client.encryptAndSendToDevice.mockClear();
     bobMember.share(false);
@@ -364,7 +396,7 @@ describe("what we tell", () => {
     bobMember.share(true);
     await flush(APPEARED_BATCH_MS);
     client.encryptAndSendToDevice.mockClear();
-    watching.stopWatching(bob);
+    watching.stopWatching(first(bob));
     await flush(SEND_DEBOUNCE_MS * 4);
     expect(client.encryptAndSendToDevice).not.toHaveBeenCalled();
   });
@@ -388,7 +420,7 @@ describe("who watches", () => {
     const watching = start();
     setMembers(bob, carol, dave);
     join();
-    const viewers = latest(watching.viewers$(me));
+    const viewers = latest(watching.viewers$(first(me)));
     expect(viewers()).toEqual([]);
     says(dave, me);
     says(bob, me, carol);
@@ -403,7 +435,7 @@ describe("who watches", () => {
     const [bobMember] = setMembers(bob, carol, dave);
     join();
     bobMember.share(true);
-    const viewers = latest(watching.viewers$(bob));
+    const viewers = latest(watching.viewers$(first(bob)));
     says(carol, bob);
     says(dave);
     expect(viewers()).toEqual([
@@ -414,7 +446,7 @@ describe("who watches", () => {
         olderApp: false,
       },
     ]);
-    watching.watch(bob);
+    watching.watch(first(bob));
     expect(viewers().map((v) => v.you)).toEqual([true, false]);
   });
 
@@ -423,7 +455,7 @@ describe("who watches", () => {
     setMembers(bob, carol);
     join();
     says(bob);
-    const viewers = latest(watching.viewers$(me));
+    const viewers = latest(watching.viewers$(first(me)));
     await flush(OLDER_APP_AFTER_MS - 1);
     expect(viewers()).toEqual([]);
     await flush(1);
@@ -434,8 +466,8 @@ describe("who watches", () => {
     const watching = start();
     setMembers(bob, carol);
     join();
-    receive(bob, encodeWatching(room, bob, [me]), { encrypted: false });
-    expect(latest(watching.viewers$(me))()).toEqual([]);
+    receive(bob, encodeWatching(room, bob, [first(me)]), { encrypted: false });
+    expect(latest(watching.viewers$(first(me)))()).toEqual([]);
     expect(warn).toHaveBeenCalled();
   });
 
@@ -445,11 +477,14 @@ describe("who watches", () => {
     join();
     receive(bob, { v: 1, room_id: room, device_id: bob.deviceId });
     receive(bob, "watching");
-    receive(bob, { ...encodeWatching(room, bob, [me]), room_id: "!other:x" });
-    receive(bob, encodeWatching(room, bob, [me]), { type: "m.other" });
+    receive(bob, {
+      ...encodeWatching(room, bob, [first(me)]),
+      room_id: "!other:x",
+    });
+    receive(bob, encodeWatching(room, bob, [first(me)]), { type: "m.other" });
     await flush(OLDER_APP_AFTER_MS);
     // Never a valid word: an older app
-    expect(latest(watching.viewers$(me))()).toEqual([
+    expect(latest(watching.viewers$(first(me)))()).toEqual([
       { userId: bob.userId, name: "Bob Example", you: false, olderApp: true },
     ]);
   });
@@ -459,9 +494,9 @@ describe("who watches", () => {
     setMembers(bob, carol);
     join();
     // Bob's message claims carol's device: it is still bob who watches
-    receive(bob, encodeWatching(room, carol, [me]));
+    receive(bob, encodeWatching(room, carol, [first(me)]));
     receive(carol, encodeWatching(room, carol, []));
-    expect(latest(watching.viewers$(me))()).toEqual([]);
+    expect(latest(watching.viewers$(first(me)))()).toEqual([]);
   });
 
   test("the count follows a watcher that leaves", () => {
@@ -470,9 +505,121 @@ describe("who watches", () => {
     join();
     says(bob, me);
     says(carol, me);
-    const viewers = latest(watching.viewers$(me));
+    const viewers = latest(watching.viewers$(first(me)));
     expect(viewers()).toHaveLength(2);
     setMembers(carol);
     expect(viewerNames(viewers())).toEqual(["Carol Sample"]);
+  });
+});
+
+describe("several shares of one person", () => {
+  const share = (device: DeviceRef, n: number): ShareRef => ({
+    ...device,
+    share: n,
+  });
+
+  test("each is watched on its own", async () => {
+    const watching = start();
+    const [bobMember] = setMembers(bob, carol);
+    join();
+    await flush(APPEARED_BATCH_MS);
+    client.encryptAndSendToDevice.mockClear();
+    bobMember.shares([1, 2]);
+    const watched1 = latest(watching.watched$(share(bob, 1)));
+    const watched2 = latest(watching.watched$(share(bob, 2)));
+    watching.watch(share(bob, 2));
+    expect([watched1(), watched2()]).toEqual([false, true]);
+    await flush(SEND_DEBOUNCE_MS);
+    // An older app shows Bob's first share, which we do not watch
+    expect(sent()).toEqual([{ to: [bob, carol], watching: [] }]);
+    expect(sentShares()).toEqual([[2]]);
+  });
+
+  test("stopping one of two leaves the other as it is", async () => {
+    const watching = start();
+    const [bobMember] = setMembers(bob, carol);
+    join();
+    bobMember.shares([1, 2]);
+    watching.watch(share(bob, 1));
+    watching.watch(share(bob, 2));
+    const watched2 = latest(watching.watched$(share(bob, 2)));
+    await flush(APPEARED_BATCH_MS);
+    client.encryptAndSendToDevice.mockClear();
+    bobMember.shares([2]);
+    expect(watched2()).toBe(true);
+    await flush(SEND_DEBOUNCE_MS);
+    // Share 2 is the first now: an older app is told we watch Bob
+    expect(sent()).toEqual([{ to: [bob, carol], watching: [bob] }]);
+    expect(sentShares()).toEqual([[2]]);
+  });
+
+  test("the first share's number tells older apps, even with nothing else changed", async () => {
+    const watching = start();
+    const [bobMember] = setMembers(bob, carol);
+    join();
+    bobMember.shares([1, 2]);
+    watching.watch(share(bob, 2));
+    await flush(APPEARED_BATCH_MS);
+    client.encryptAndSendToDevice.mockClear();
+    bobMember.shares([2]);
+    await flush(SEND_DEBOUNCE_MS);
+    expect(sent()).toEqual([{ to: [bob, carol], watching: [bob] }]);
+  });
+
+  test("a share started again keeps its watcher, by number", async () => {
+    const watching = start();
+    const [bobMember] = setMembers(bob, carol);
+    join();
+    bobMember.shares([1, 2]);
+    watching.watch(share(bob, 2));
+    bobMember.shares([1]);
+    await flush(REWATCH_GRACE_MS / 2);
+    bobMember.shares([1, 2, 3]);
+    expect(latest(watching.watched$(share(bob, 2)))()).toBe(true);
+    expect(latest(watching.watched$(share(bob, 3)))()).toBe(false);
+    expect(latest(watching.watched$(share(bob, 1)))()).toBe(false);
+  });
+
+  test("viewers are counted per share of ours, and for any of them", () => {
+    const watching = start();
+    setMembers(bob, carol, dave);
+    const local = join();
+    local.tracks$.next([
+      mockAudioTrack(),
+      mockVideoTrack({ source: "screenShare", share: 1 }),
+      mockVideoTrack({ source: "screenShare", share: 2 }),
+    ]);
+    receive(bob, encodeWatching(room, bob, [share(me, 2)]));
+    says(carol, me);
+    // Dave runs round 23: watching our device means our first share
+    saysOld(dave, me);
+    const names = (v: NamedViewer[]): string[] => v.map((x) => x.name);
+    expect(names(latest(watching.viewers$(share(me, 1)))())).toEqual([
+      "Carol Sample",
+      "Dave Placeholder",
+    ]);
+    const second = latest(watching.viewers$(share(me, 2)));
+    expect(names(second())).toEqual(["Bob Example"]);
+    expect(names(latest(watching.deviceViewers$({ ...me }))())).toEqual([
+      "Bob Example",
+      "Carol Sample",
+      "Dave Placeholder",
+    ]);
+    // Our share 1 stops: the older app's watching means share 2 now
+    local.tracks$.next([
+      mockAudioTrack(),
+      mockVideoTrack({ source: "screenShare", share: 2 }),
+    ]);
+    expect(names(second())).toEqual(["Bob Example", "Dave Placeholder"]);
+  });
+
+  test("a share beyond the limit is not received", () => {
+    automatic$.next(true);
+    const watching = start();
+    const [bobMember] = setMembers(bob, carol);
+    join();
+    bobMember.shares([1, 2, 3, 4]);
+    expect(latest(watching.watched$(share(bob, 3)))()).toBe(true);
+    expect(latest(watching.watched$(share(bob, 4)))()).toBe(false);
   });
 });

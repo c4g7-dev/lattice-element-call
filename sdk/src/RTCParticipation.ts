@@ -301,11 +301,12 @@ export function createRTCParticipation(
       localMember$,
       remoteMembers$,
       publish: async (request) => backend.local.publish(request),
-      unpublish: async (source) => backend.local.unpublish(source),
+      unpublish: async (source, share) =>
+        backend.local.unpublish(source, share),
       changeScreenShareSource: async (request) =>
         backend.local.changeScreenShareSource(request),
-      setScreenShareAudio: async (audio) =>
-        backend.local.setScreenShareAudio(audio),
+      setScreenShareAudio: async (audio, share) =>
+        backend.local.setScreenShareAudio(audio, share),
       keyRotationSuppressed$: createKeyRotationSuppressed$(scope, jsSdkSession),
       connectedTransports$: transports.connected$,
       setAudioOutputDeviceId: async (deviceId) =>

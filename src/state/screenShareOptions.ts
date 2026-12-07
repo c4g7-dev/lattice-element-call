@@ -250,7 +250,12 @@ export interface EgressBudgetInputs {
   custom: boolean;
   /** Our camera's full layer, which is sent to the same viewers, while it is on. */
   camera?: BudgetedTrack;
-  /** What the share's audio is sent at; 0 for none. */
+  /**
+   * Our other screen shares sent at the same time, as the budget counts
+   * them: what is left of it is divided between the shares.
+   */
+  otherShares?: readonly BudgetedTrack[];
+  /** What the shares' audio is sent at, all together; 0 for none. */
   audio?: number;
 }
 
@@ -277,6 +282,7 @@ export function screenShareLimitsForBudget({
   fromServer = false,
   custom,
   camera,
+  otherShares = [],
   audio = 0,
 }: EgressBudgetInputs): Required<VideoEncodingLimits> & {
   /** Whether a custom bitrate takes the SFU over its budget. */
@@ -291,18 +297,27 @@ export function screenShareLimitsForBudget({
           viewers,
           budgetMbps,
           share: { chosen: bitrate, pixels },
+          otherShares,
           camera,
           audio,
         }).share ?? bitrate,
       maxFramerate: framerate,
       overBudget: false,
     };
-  const perViewer = Math.max(
+  // What is left for the shares, divided between them in proportion to
+  // what each would be sent at
+  const sharesChosen =
+    bitrate + otherShares.reduce((sum, other) => sum + other.chosen, 0);
+  const forShares = Math.max(
     0,
     (budgetMbps * 1_000_000 * 0.8) / Math.max(1, viewers) -
       (camera?.chosen ?? 0) -
       Math.max(0, audio),
   );
+  const perViewer =
+    otherShares.length === 0
+      ? forShares
+      : (forShares * bitrate) / Math.max(1, sharesChosen);
   if (custom || bitrate <= perViewer)
     return {
       maxBitrate: bitrate,
@@ -353,6 +368,7 @@ export function expectedServerShareLimit(
       viewers: budget.viewers,
       budgetMbps: budget.mbps,
       share: { chosen, pixels: (size.width * size.height) / (scale * scale) },
+      otherShares: budget.shares,
       camera: budget.camera,
       audio:
         shareAudioMode(choices.audio) === "none"

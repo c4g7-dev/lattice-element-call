@@ -15,6 +15,7 @@ import {
   type ObservableScope,
   type MemberMedia,
   type RTCMember,
+  shareTrack$,
   trackBySource$,
   type VideoMediaTrack,
 } from "@element-hq/matrixrtc-sdk";
@@ -74,6 +75,8 @@ export interface MemberMediaInputs extends BaseMediaViewModel {
   member: MediaMember;
   audioSource: "microphone" | "screenShareAudio";
   videoSource: "camera" | "screenShare";
+  /** For a screen share: which of the member's shares, by number. */
+  share?: number;
   transport$: Behavior<Transport | undefined>;
   encryptionSystem: EncryptionSystem;
 }
@@ -84,13 +87,21 @@ export function createMemberMedia(
     member,
     audioSource,
     videoSource,
+    share,
     transport$,
     encryptionSystem,
     ...inputs
   }: MemberMediaInputs,
 ): BaseMemberMediaViewModel {
-  const audio$ = trackBySource$(scope, member.tracks$, audioSource);
-  const video$ = trackBySource$(scope, member.tracks$, videoSource);
+  // A screen share's tracks are those of its number, among the member's shares
+  const audio$: Behavior<MediaTrack | undefined> =
+    share !== undefined && audioSource === "screenShareAudio"
+      ? shareTrack$(scope, member.tracks$, audioSource, share)
+      : trackBySource$(scope, member.tracks$, audioSource);
+  const video$: Behavior<VideoMediaTrack | undefined> =
+    share !== undefined && videoSource === "screenShare"
+      ? shareTrack$(scope, member.tracks$, videoSource, share)
+      : trackBySource$(scope, member.tracks$, videoSource);
   const unencrypted$ = (
     track$: Behavior<MediaTrack | undefined>,
   ): Observable<boolean> =>

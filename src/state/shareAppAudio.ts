@@ -90,6 +90,8 @@ export async function whenTrue(
 interface OpenAppAudioOptions {
   /** Waits for a share to be on: the host grants the source it shares. */
   whenShared: (signal?: AbortSignal) => Promise<void>;
+  /** Which of our shares the sound is for, where the host keeps them apart. */
+  share?: number;
   signal?: AbortSignal;
   getDisplayMedia?: (
     options: DisplayMediaStreamOptions,
@@ -107,6 +109,7 @@ export async function openAppAudio(
   app: string,
   {
     whenShared,
+    share,
     signal,
     getDisplayMedia = async (options): Promise<MediaStream> =>
       navigator.mediaDevices.getDisplayMedia(options),
@@ -117,7 +120,9 @@ export async function openAppAudio(
   await whenShared(signal);
   return inCaptureTurn(async () => {
     signal?.throwIfAborted();
-    const reply = await prepare(app);
+    const reply = await (share === undefined
+      ? prepare(app)
+      : prepare(app, share));
     if (!reply.armed) throw new AppAudioRefused(reply.reason ?? "unsupported");
     const stream = await getDisplayMedia(appAudioCaptureOptions());
     // The picture is the share's already: only the sound is wanted

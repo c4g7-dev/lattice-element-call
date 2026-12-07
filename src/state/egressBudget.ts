@@ -92,15 +92,25 @@ export interface MemberBudgetInputs {
   budgetMbps: number;
   /** The screen share, while one is on. */
   share?: BudgetedTrack;
+  /**
+   * Further screen shares sent at the same time, beside `share`: a member
+   * may send several, which divide the budget like any other track.
+   */
+  otherShares?: readonly BudgetedTrack[];
   /** The camera's full layer, while the camera is on. */
   camera?: BudgetedTrack;
-  /** What the share's audio is sent at, which the budget leaves as it is; 0 for none. */
+  /**
+   * What the shares' audio is sent at, all of it together, which the budget
+   * leaves as it is; 0 for none.
+   */
   audio?: number;
 }
 
 /** The bitrates our tracks' full layers are limited to; a track not given has none. */
 export interface MemberBudget {
   share?: number;
+  /** Those of `otherShares`, in their order. */
+  otherShares?: number[];
   camera?: number;
 }
 
@@ -118,14 +128,22 @@ export function serverMemberBudget({
   viewers,
   budgetMbps,
   share,
+  otherShares = [],
   camera,
   audio = 0,
 }: MemberBudgetInputs): MemberBudget {
   const perViewer =
     (budgetMbps * 1_000_000) / Math.max(1, viewers) - Math.max(0, audio);
-  const [shareBitrate, cameraBitrate] = splitBudget(perViewer, [share, camera]);
+  const [shareBitrate, cameraBitrate, ...others] = splitBudget(perViewer, [
+    share,
+    camera,
+    ...otherShares,
+  ]);
   return {
     ...(shareBitrate !== undefined && { share: shareBitrate }),
+    ...(otherShares.length > 0 && {
+      otherShares: others.map((bitrate) => bitrate ?? 0),
+    }),
     ...(cameraBitrate !== undefined && { camera: cameraBitrate }),
   };
 }
@@ -182,6 +200,8 @@ export interface ServerShareBudget {
   mbps: number;
   viewers: number;
   camera?: BudgetedTrack;
+  /** Our shares already on, which a further one divides the budget with. */
+  shares?: BudgetedTrack[];
 }
 
 const serverShareBudgetSubject$ = new BehaviorSubject<ServerShareBudget | null>(
@@ -196,13 +216,21 @@ const serverShareBudgetSubject$ = new BehaviorSubject<ServerShareBudget | null>(
 export const serverShareBudget$: Behavior<ServerShareBudget | null> =
   serverShareBudgetSubject$;
 
+function sameTracks(a: BudgetedTrack[], b: BudgetedTrack[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((t, i) => t.chosen === b[i].chosen && t.pixels === b[i].pixels)
+  );
+}
+
 export function setServerShareBudget(budget: ServerShareBudget | null): void {
   const now = serverShareBudgetSubject$.value;
   if (
     now?.mbps === budget?.mbps &&
     now?.viewers === budget?.viewers &&
     now?.camera?.chosen === budget?.camera?.chosen &&
-    now?.camera?.pixels === budget?.camera?.pixels
+    now?.camera?.pixels === budget?.camera?.pixels &&
+    sameTracks(now?.shares ?? [], budget?.shares ?? [])
   )
     return;
   serverShareBudgetSubject$.next(budget);

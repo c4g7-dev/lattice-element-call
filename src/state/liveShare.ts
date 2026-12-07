@@ -85,6 +85,66 @@ export interface LiveShareControls extends LiveShareState {
 /** The share that is on, with its controls; null while nothing is shared. */
 export const liveShare$ = new BehaviorSubject<LiveShareControls | null>(null);
 
+/**
+ * Every share of ours that is on, with its controls, by its number: we may
+ * send several. `liveShare$` is the first's. Empty while nothing is shared.
+ */
+export const liveShares$ = new BehaviorSubject<
+  ReadonlyMap<number, LiveShareControls>
+>(new Map());
+
+/**
+ * The sound of one of our further shares (2, 3): the picker's own sound,
+ * the system's, turned on or off while it runs. The first share's sound is
+ * the share settings' (see {@link createLiveShareAudio}).
+ */
+export interface FurtherShareSound {
+  /** Whether the share sends a sound now. */
+  on: boolean;
+  /**
+   * Whether it can be turned on: "taken" while another share sends the
+   * system's sound (it would be heard twice), "unsupported" where the host
+   * cannot give it without its picker.
+   */
+  available: "yes" | "taken" | "unsupported";
+  busy: boolean;
+  /** The last change failed. */
+  failed: boolean;
+  set: (on: boolean) => void;
+}
+
+/** The sound of each of our further shares that is on, by number. */
+export const shareSounds$ = new BehaviorSubject<
+  ReadonlyMap<number, FurtherShareSound>
+>(new Map());
+
+/** Sets the sound of one of our further shares, or takes it away (null). */
+export function setShareSound(
+  share: number,
+  sound: FurtherShareSound | null,
+): void {
+  const next = new Map(shareSounds$.value);
+  if (sound === null) {
+    if (!next.has(share)) return;
+    next.delete(share);
+  } else next.set(share, sound);
+  shareSounds$.next(next);
+}
+
+/** Sets the controls of one of our shares, or takes them away (null). */
+export function setLiveShare(
+  share: number,
+  controls: LiveShareControls | null,
+): void {
+  const next = new Map(liveShares$.value);
+  if (controls === null) {
+    if (!next.has(share)) return;
+    next.delete(share);
+  } else next.set(share, controls);
+  liveShares$.next(next);
+  if (share === 1) liveShare$.next(controls);
+}
+
 /** Whether an error is the user closing a picker, which is no error at all. */
 export function isPickerCancel(e: unknown): boolean {
   const cause = e instanceof Error && e.cause !== undefined ? e.cause : e;
@@ -97,6 +157,16 @@ export function isPickerCancel(e: unknown): boolean {
 interface LiveShareOptions {
   screenShare$: Behavior<LocalVideoMediaTrack | undefined>;
   host?: ShareCaptureHost;
+  /**
+   * Which of our shares this is, for the host that keeps several apart;
+   * undefined asks the host about the share as it always did.
+   */
+  share?: number;
+  /**
+   * Where the controls go; {@link liveShare$} where not given. Told null
+   * while nothing is shared and as the controls end.
+   */
+  publish?: (controls: LiveShareControls | null) => void;
   /** Captures another source for the share (see the SDK's `changeScreenShareSource`). */
   changeSource: () => Promise<void>;
   /**
@@ -122,6 +192,8 @@ export function createLiveShare(
   {
     screenShare$,
     host,
+    share,
+    publish: publishControls = (controls): void => liveShare$.next(controls),
     changeSource,
     sourceChanged,
     onSourceSwapped,
@@ -143,10 +215,10 @@ export function createLiveShare(
 
   const publish = (): void => {
     if (state === null) {
-      liveShare$.next(null);
+      publishControls(null);
       return;
     }
-    liveShare$.next({ ...state, changeSource: change, setRotation });
+    publishControls({ ...state, changeSource: change, setRotation });
   };
   const update = (change: Partial<LiveShareState>): void => {
     if (state === null) return;
@@ -179,7 +251,9 @@ export function createLiveShare(
   const resolve = async (): Promise<void> => {
     const shared = track;
     if (shared === undefined || state === null) return;
-    const source = await host?.sharedSource().catch(() => undefined);
+    const source = await (
+      share === undefined ? host?.sharedSource() : host?.sharedSource(share)
+    )?.catch(() => undefined);
     if (track !== shared) return;
     const frame = shared.dimensions();
     const rotatable = canRotate() && canRotateShare(source, frame);
@@ -268,7 +342,7 @@ export function createLiveShare(
       publish();
       inTurn(resolve);
     });
-  scope.onEnd(() => liveShare$.next(null));
+  scope.onEnd(() => publishControls(null));
 }
 
 interface LiveShareAudioOptions {

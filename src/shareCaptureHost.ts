@@ -30,6 +30,13 @@ export interface ShareCaptureCapabilities {
   appAudio: boolean;
   /** Why they cannot, where it is the system's version (Windows before 10 2004). */
   appAudioReason?: "os-version";
+  /**
+   * Whether the host keeps each of several shares' grants apart: told of a
+   * share's picker with `beginCapture`, it answers `sharedSource`,
+   * `prepareSystemAudio` and `prepareAppAudio` for the share named. A host
+   * from before treats every request as about the share granted last.
+   */
+  shares?: boolean;
 }
 
 /** An app with windows whose sound the host can capture on its own (Windows). */
@@ -87,12 +94,22 @@ export interface ShareCaptureHost {
   /** Undefined where the host does not know the request. */
   capabilities(): Promise<ShareCaptureCapabilities | undefined>;
   /**
-   * Has the host answer the next capture with the source shared now and the
-   * system's sound, without its picker. Resolves false where it cannot.
+   * Tells the host that the picker about to open is for this share (its
+   * number), so that it remembers the grant under it. Only where the host
+   * says it keeps `shares` apart; resolves either way.
    */
-  prepareSystemAudio(): Promise<boolean>;
-  /** What the share that is on shows; undefined where the host cannot say. */
-  sharedSource(): Promise<SharedSource | undefined>;
+  beginCapture?(share: number): Promise<void>;
+  /**
+   * Has the host answer the next capture with the source shared now (by
+   * this share, 1 where not given) and the system's sound, without its
+   * picker. Resolves false where it cannot.
+   */
+  prepareSystemAudio(share?: number): Promise<boolean>;
+  /**
+   * What the share that is on shows (this share, 1 where not given);
+   * undefined where the host cannot say.
+   */
+  sharedSource(share?: number): Promise<SharedSource | undefined>;
   /**
    * The apps whose sound can be shared on their own (Windows); not
    * supported where the host cannot. Absent on hosts from before it.
@@ -106,6 +123,7 @@ export interface ShareCaptureHost {
    */
   prepareAppAudio?(
     app: string,
+    share?: number,
   ): Promise<{ armed: boolean; reason?: AppAudioRefusal }>;
 }
 
@@ -129,6 +147,7 @@ export function parseCapabilities(
     ...(v.appAudioReason === "os-version" && {
       appAudioReason: "os-version" as const,
     }),
+    ...(v.shares === true && { shares: true }),
   };
 }
 
@@ -232,11 +251,26 @@ export function parseSharedSource(value: unknown): SharedSource | undefined {
   };
 }
 
+/**
+ * What names a share in a request: nothing for the first, so that a request
+ * about one share is exactly what it was before there were several.
+ */
+function shareField(share: number | undefined): { share?: number } {
+  return share !== undefined && share > 1 ? { share } : {};
+}
+
 /** Share capture over the widget API, for a host that answers the action. */
 export function createWidgetShareCapture(
   send: (data: IWidgetApiRequestData) => Promise<unknown>,
 ): ShareCaptureHost {
   return {
+    beginCapture: async (share) => {
+      try {
+        await send({ op: "begin_capture", share });
+      } catch {
+        // A host from before several shares: it remembers the last grant
+      }
+    },
     capabilities: async () => {
       try {
         return parseCapabilities(await send({ op: "caps" }));
@@ -245,9 +279,12 @@ export function createWidgetShareCapture(
         return undefined;
       }
     },
-    prepareSystemAudio: async () => {
+    prepareSystemAudio: async (share) => {
       try {
-        const reply = (await send({ op: "arm_system_audio" })) as {
+        const reply = (await send({
+          op: "arm_system_audio",
+          ...shareField(share),
+        })) as {
           armed?: unknown;
         } | null;
         return reply?.armed === true;
@@ -255,9 +292,11 @@ export function createWidgetShareCapture(
         return false;
       }
     },
-    sharedSource: async () => {
+    sharedSource: async (share) => {
       try {
-        return parseSharedSource(await send({ op: "source" }));
+        return parseSharedSource(
+          await send({ op: "source", ...shareField(share) }),
+        );
       } catch {
         return undefined;
       }
@@ -276,9 +315,13 @@ export function createWidgetShareCapture(
         return { supported: false, apps: [] };
       }
     },
-    prepareAppAudio: async (app) => {
+    prepareAppAudio: async (app, share) => {
       try {
-        const reply = (await send({ op: "arm_app_audio", app })) as {
+        const reply = (await send({
+          op: "arm_app_audio",
+          app,
+          ...shareField(share),
+        })) as {
           armed?: unknown;
           reason?: unknown;
         } | null;

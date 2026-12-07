@@ -30,7 +30,7 @@ import { animated } from "@react-spring/web";
 import { BehaviorSubject, type Observable, map } from "rxjs";
 import { useTranslation } from "react-i18next";
 import classNames from "classnames";
-import { type VideoMediaTrack } from "@element-hq/matrixrtc-sdk";
+import { constant, type VideoMediaTrack } from "@element-hq/matrixrtc-sdk";
 import { Menu, MenuItem, Text } from "@vector-im/compound-web";
 
 import FullScreenMaximiseIcon from "../icons/FullScreenMaximise.svg?react";
@@ -318,6 +318,8 @@ interface SpotlightItemProps {
   "aria-hidden"?: boolean;
 }
 
+const NOT_NUMBERED$ = constant(false);
+
 const SpotlightItem: FC<SpotlightItemProps> = ({
   ref: theirRef,
   vm,
@@ -335,7 +337,16 @@ const SpotlightItem: FC<SpotlightItemProps> = ({
   const ourRef = useRef<HTMLDivElement | null>(null);
 
   const ref = useMergedRefs(ourRef, theirRef);
-  const displayName = useBehavior(vm.displayName$);
+  const { t } = useTranslation();
+  const name = useBehavior(vm.displayName$);
+  // One of several shares of a person says which it is: "Ada: screen 2"
+  const numbered = useBehavior(
+    vm.type === "screen share" ? vm.numbered$ : NOT_NUMBERED$,
+  );
+  const displayName =
+    numbered && vm.type === "screen share"
+      ? t("video_tile.screen_share_numbered", { name, number: vm.share })
+      : name;
   const mxcAvatarUrl = useBehavior(vm.mxcAvatarUrl$);
 
   // Hook this item up to the intersection observer
