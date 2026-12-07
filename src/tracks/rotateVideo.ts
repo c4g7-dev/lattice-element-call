@@ -38,8 +38,10 @@ void main() { colour = texture(picture, uv); }`;
 
 /**
  * A quarter turn is an exact remapping of pixels: sampled at the texel
- * centres with NEAREST, nothing is blurred. The GPU does the work; the CPU
- * only uploads the frame and reads the result back for the encoder.
+ * centres with NEAREST, nothing is blurred. Measured in Chromium 152 at 60
+ * fps it costs a little more than the 2D canvas with a GPU and far more
+ * without one (SwiftShader: 30 fps at 1080p), so it is only used when asked
+ * for.
  */
 function webglKernel(): RotationKernel | undefined {
   const canvas = new OffscreenCanvas(1, 1);
@@ -126,7 +128,11 @@ function webglKernel(): RotationKernel | undefined {
   };
 }
 
-/** Where there is no WebGL 2: Skia turns the frame, on the GPU where it has one. */
+/**
+ * Skia turns the frame, on the GPU where it has one: with a GPU it holds
+ * 1080p and 1440p at 60 fps for about 6 and 30 % of one core more than
+ * sending the frame as it is; without one it still does better than WebGL.
+ */
 function canvas2dKernel(): RotationKernel {
   const canvas = new OffscreenCanvas(1, 1);
   const context = canvas.getContext("2d", { alpha: false })!;
@@ -152,8 +158,9 @@ function canvas2dKernel(): RotationKernel {
 
 export type RotationKernelKind = "webgl" | "canvas2d";
 
+/** The 2D canvas unless WebGL is asked for (and there), as it costs the least. */
 function makeKernel(kind: RotationKernelKind | undefined): RotationKernel {
-  return (kind !== "canvas2d" && webglKernel()) || canvas2dKernel();
+  return (kind === "webgl" && webglKernel()) || canvas2dKernel();
 }
 
 /** Whether this browser can turn a track's frames: Chromium's breakout box. */
