@@ -17,7 +17,8 @@ import { type Behavior } from "./Behavior";
  *   (`io.lattice.media.server_egress_budget_mbps`), which the host reads and
  *   hands over in the `intercomEgressBudgetMbps` URL parameter. Lattice
  *   Server publishes 80 % of its uplink there, so the figure is used as it
- *   is, as a ceiling for the screen share and the camera alike.
+ *   is, as a ceiling for all of our tracks together (see
+ *   `serverMemberBudget`).
  * - `config`: `media_quality.server_egress_budget_mbps` of `config.json`, the
  *   server's uplink, of which 80 % is shared between the viewers of a screen
  *   share's automatic bitrate (see `screenShareLimitsForBudget`).
@@ -77,39 +78,110 @@ export function serverBudgetFloor(pixels: number): number {
   return Math.round((SERVER_BUDGET_FLOOR_1080P_BPS * known) / PIXELS_1080P);
 }
 
-export interface ServerBudgetInputs {
-  /** What the track would be sent at without the budget: what the user chose, or the default. */
+/** One of our video tracks as the server's budget counts it. */
+export interface BudgetedTrack {
+  /** What it would be sent at without the budget: what the user chose, or the default. */
   chosen: number;
-  /** The pixels of a frame as it is sent. */
+  /** The pixels of a frame as it is sent, for its floor. */
   pixels: number;
+}
+
+export interface MemberBudgetInputs {
   /** The members the SFU sends a copy to: everybody in the call but us. */
   viewers: number;
   budgetMbps: number;
+  /** The screen share, while one is on. */
+  share?: BudgetedTrack;
+  /** The camera's full layer, while the camera is on. */
+  camera?: BudgetedTrack;
+  /** What the share's audio is sent at, which the budget leaves as it is; 0 for none. */
+  audio?: number;
+}
+
+/** The bitrates our tracks' full layers are limited to; a track not given has none. */
+export interface MemberBudget {
+  share?: number;
+  camera?: number;
 }
 
 /**
- * The bitrate of a track's full layer under the server's budget. The SFU
- * sends one copy to every viewer, so the track gets the budget divided by
- * the number of them (one at the least). It never goes below a floor that
- * keeps the picture usable ({@link serverBudgetFloor}), and never above what
- * was chosen: the budget only ever lowers.
+ * The bitrates of our tracks' full layers under the server's budget. The SFU
+ * sends a copy of each of our tracks to every viewer, so all of them
+ * together get the budget divided by the number of viewers (one at the
+ * least). The share's audio is taken off that first, as it is; the share
+ * and the camera divide the rest in proportion to what they would be sent
+ * at. Neither goes below the floor that keeps its picture usable
+ * ({@link serverBudgetFloor}), the other getting what is left then, and
+ * neither above what was chosen: the budget only ever lowers.
  */
-export function serverBudgetBitrate({
-  chosen,
-  pixels,
+export function serverMemberBudget({
   viewers,
   budgetMbps,
-}: ServerBudgetInputs): number {
-  const perViewer = (budgetMbps * 1_000_000) / Math.max(1, viewers);
-  return Math.round(
-    Math.min(chosen, Math.max(perViewer, serverBudgetFloor(pixels))),
-  );
+  share,
+  camera,
+  audio = 0,
+}: MemberBudgetInputs): MemberBudget {
+  const perViewer =
+    (budgetMbps * 1_000_000) / Math.max(1, viewers) - Math.max(0, audio);
+  const [shareBitrate, cameraBitrate] = splitBudget(perViewer, [share, camera]);
+  return {
+    ...(shareBitrate !== undefined && { share: shareBitrate }),
+    ...(cameraBitrate !== undefined && { camera: cameraBitrate }),
+  };
 }
 
-/** The server's budget as the share dialog shows it: the budget and who would watch. */
+/**
+ * Divides `allowance` between the tracks in proportion to what each would
+ * be sent at. A track whose part would fall below its floor gets the floor
+ * (or what it chose, if that is less), and the others divide what is left.
+ */
+function splitBudget(
+  allowance: number,
+  tracks: readonly (BudgetedTrack | undefined)[],
+): (number | undefined)[] {
+  const result: (number | undefined)[] = tracks.map(() => undefined);
+  let left = Math.max(0, allowance);
+  let open = tracks.flatMap((track, index) =>
+    track === undefined
+      ? []
+      : [
+          {
+            index,
+            chosen: track.chosen,
+            least: Math.min(track.chosen, serverBudgetFloor(track.pixels)),
+          },
+        ],
+  );
+  while (open.length > 0) {
+    const total = open.reduce((sum, track) => sum + track.chosen, 0);
+    if (total <= left) {
+      for (const track of open) result[track.index] = Math.round(track.chosen);
+      break;
+    }
+    const part = (chosen: number): number => (left * chosen) / total;
+    const pinned = open.filter((track) => part(track.chosen) < track.least);
+    if (pinned.length === 0) {
+      for (const track of open)
+        result[track.index] = Math.round(part(track.chosen));
+      break;
+    }
+    for (const track of pinned) {
+      result[track.index] = Math.round(track.least);
+      left = Math.max(0, left - track.least);
+    }
+    open = open.filter((track) => !pinned.includes(track));
+  }
+  return result;
+}
+
+/**
+ * The server's budget as the share dialog shows it: the budget, who would
+ * watch, and the camera that a share would divide it with.
+ */
 export interface ServerShareBudget {
   mbps: number;
   viewers: number;
+  camera?: BudgetedTrack;
 }
 
 const serverShareBudgetSubject$ = new BehaviorSubject<ServerShareBudget | null>(
@@ -126,7 +198,13 @@ export const serverShareBudget$: Behavior<ServerShareBudget | null> =
 
 export function setServerShareBudget(budget: ServerShareBudget | null): void {
   const now = serverShareBudgetSubject$.value;
-  if (now?.mbps === budget?.mbps && now?.viewers === budget?.viewers) return;
+  if (
+    now?.mbps === budget?.mbps &&
+    now?.viewers === budget?.viewers &&
+    now?.camera?.chosen === budget?.camera?.chosen &&
+    now?.camera?.pixels === budget?.camera?.pixels
+  )
+    return;
   serverShareBudgetSubject$.next(budget);
 }
 

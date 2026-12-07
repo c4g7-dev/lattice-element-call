@@ -148,6 +148,20 @@ describe("screenShareLimitsForBudget", () => {
     ).toBe(5);
   });
 
+  test("leaves the share what the camera and its audio do not take", () => {
+    // 80% of 40 Mbit/s for 4 viewers is 8 each, of which the camera takes
+    // 1.7 and the audio 0.3
+    expect(
+      screenShareLimitsForBudget({
+        ...share,
+        viewers: 4,
+        budgetMbps: 40,
+        camera: { chosen: 1_700_000, pixels: 1280 * 720 },
+        audio: 300_000,
+      }),
+    ).toEqual({ maxBitrate: 6_000_000, maxFramerate: 30, overBudget: false });
+  });
+
   test("lets a custom bitrate through and says so", () => {
     expect(
       screenShareLimitsForBudget({
@@ -215,6 +229,21 @@ describe("screenShareLimitsForBudget", () => {
       ).toBe(2_000_000);
     });
 
+    test("divides the viewer's part with the camera and the share's audio", () => {
+      // 40 Mbit/s for 4 viewers: 10 each, less 0.2 for the audio; the share
+      // asks for 15 and the camera for 5, so the share gets three quarters
+      expect(
+        screenShareLimitsForBudget({
+          ...share,
+          viewers: 4,
+          budgetMbps: 40,
+          fromServer: true,
+          camera: { chosen: 5_000_000, pixels: 1280 * 720 },
+          audio: 200_000,
+        }),
+      ).toEqual({ maxBitrate: 7_350_000, maxFramerate: 30, overBudget: false });
+    });
+
     test("keeps the frame rate and stops at the floor", () => {
       // 1440p: the floor is 1.5 Mbit/s for 1080p in proportion, 2.67 Mbit/s
       expect(
@@ -231,11 +260,13 @@ describe("screenShareLimitsForBudget", () => {
 
 describe("expectedServerShareLimit", () => {
   const screen = { width: 2560, height: 1440 };
+  // Without the share's audio, which takes its part of the budget too
+  const silent = { ...defaults, audio: "none" };
 
   test("says what a custom bitrate is lowered to", () => {
     expect(
       expectedServerShareLimit(
-        { ...defaults, customBitrate: 20 },
+        { ...silent, customBitrate: 20 },
         { mbps: 20, viewers: 4 },
         screen,
       ),
@@ -245,12 +276,12 @@ describe("expectedServerShareLimit", () => {
   test("follows the automatic bitrate for the size that is sent", () => {
     // Sharp at 1440p asks for 4 + 3 x 3.69 = 15.06 Mbit/s; 30 for 3 viewers is 10
     expect(
-      expectedServerShareLimit(defaults, { mbps: 30, viewers: 3 }, screen),
+      expectedServerShareLimit(silent, { mbps: 30, viewers: 3 }, screen),
     ).toBe(10_000_000);
     // 1080p asked for: the screen is sent at 1080p, 10.2 Mbit/s; the floor is 1.5
     expect(
       expectedServerShareLimit(
-        { ...defaults, resolution: "1080p" },
+        { ...silent, resolution: "1080p" },
         { mbps: 1, viewers: 10 },
         screen,
       ),
@@ -259,15 +290,37 @@ describe("expectedServerShareLimit", () => {
 
   test("says nothing where the budget leaves the share alone", () => {
     expect(
-      expectedServerShareLimit(defaults, { mbps: 300, viewers: 2 }, screen),
+      expectedServerShareLimit(silent, { mbps: 300, viewers: 2 }, screen),
     ).toBeUndefined();
     // A bitrate chosen below the floor is left as it is
     expect(
       expectedServerShareLimit(
-        { ...defaults, preset: "low", customBitrate: 0.5 },
+        { ...silent, preset: "low", customBitrate: 0.5 },
         { mbps: 1, viewers: 10 },
         screen,
       ),
     ).toBeUndefined();
+  });
+
+  test("counts the share's audio and the camera that is on", () => {
+    // 30 Mbit/s for 3 viewers: 10 each, less 0.192 for the system's sound
+    expect(
+      expectedServerShareLimit(defaults, { mbps: 30, viewers: 3 }, screen),
+    ).toBe(9_808_000);
+    // Beside a 1.7 Mbit/s camera: the share's 15.06 and the camera's 1.7
+    // divide the 10 a viewer gets
+    const camera = { chosen: 1_700_000, pixels: 1280 * 720 };
+    const chosen = screenShareBitrate(
+      screenShareCaptureSettings(silent),
+      screen,
+    );
+    if (chosen === undefined) throw new Error("No bitrate for the screen");
+    expect(
+      expectedServerShareLimit(
+        silent,
+        { mbps: 30, viewers: 3, camera },
+        screen,
+      ),
+    ).toBe(Math.round((10_000_000 * chosen) / (chosen + 1_700_000)));
   });
 });

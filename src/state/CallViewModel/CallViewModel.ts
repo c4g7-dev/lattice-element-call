@@ -21,6 +21,7 @@ import {
   pauseWhen,
   type PublishRequest,
   type RemoteRTCMember,
+  SCREEN_SHARE_AUDIO_BITRATE,
   screenShareBitrate,
   screenShareScale,
   trackBySource$,
@@ -68,6 +69,7 @@ import {
   playReactionsSound,
   showReactions,
   screenShareAudioMix,
+  screenShareAudioSource,
 } from "../../settings/settings";
 import { isFirefox, platform } from "../../Platform";
 import { setPipEnabled$ } from "../../controls";
@@ -92,10 +94,11 @@ import {
   screenShareRequest,
 } from "../screenShareOptions";
 import {
+  type BudgetedTrack,
   type EgressBudget,
   PIXELS_1080P,
   type ServerLimits,
-  serverBudgetBitrate,
+  serverMemberBudget,
   setServerShareBudget,
 } from "../egressBudget";
 import { type HostParticipantState, hostParticipants$ } from "../hostCallState";
@@ -106,6 +109,7 @@ import { createLiveShare, createLiveShareAudio } from "../liveShare";
 import {
   defaultShareAudioSupport,
   effectiveShareAudioMode,
+  liveShareAudio$,
   type ShareAudioSupport,
   shareCaptureCapabilities$,
 } from "../shareAudioLive";
@@ -1769,101 +1773,180 @@ export function createCallViewModel$(
     serverLimits: () => ({ ...serverLimits }),
   });
 
-  // The SFU sends a copy of our share to every viewer: its bitrate follows
-  // the number of them so that the server stays within its uplink
+  // The SFU sends a copy of each of our tracks to every viewer: their
+  // bitrates follow the number of viewers so that the server stays within
+  // its uplink, the share and the camera dividing what one viewer gets of us
   const budget = options.egressBudget;
   const fromServer = budget?.source === "server";
+  const cameraBitrate = options.cameraBitrate;
   const viewers$ = rtcParticipation.remoteMembers$.pipe(
     map((members) => members.length),
     distinctUntilChanged(),
   );
+  // The camera while it sends: one turned off stays published, muted, and
+  // takes nothing from the budget
+  const sendingCamera$ = camera$.pipe(
+    switchMap((track) =>
+      track === undefined
+        ? of(undefined)
+        : track.muted$.pipe(map((muted) => (muted ? undefined : track))),
+    ),
+    distinctUntilChanged(),
+  );
+  // The camera's full layer as the budget counts it, while it sends
+  const budgetedCamera = (
+    track: LocalVideoMediaTrack | undefined,
+  ): BudgetedTrack | undefined => {
+    if (
+      track === undefined ||
+      cameraBitrate === undefined ||
+      cameraBitrate <= 0
+    )
+      return undefined;
+    const size = track.dimensions();
+    return {
+      chosen: cameraBitrate,
+      pixels: size ? size.width * size.height : PIXELS_1080P,
+    };
+  };
+  // What the share's audio is sent at: the picker's sound or a mix of
+  // sources; the silent mix of a share without sound is next to nothing
+  const shareAudioBitrate$ = combineLatest([
+    liveShareAudio$,
+    screenShareAudioSource.value$,
+  ]).pipe(
+    map(([live, choice]) =>
+      live === "picker" || (live === "mix" && shareAudioMode(choice) === "mix")
+        ? SCREEN_SHARE_AUDIO_BITRATE
+        : 0,
+    ),
+    distinctUntilChanged(),
+  );
+  // The camera's limit last set, so that a change of the share alone does
+  // not set it again
+  let cameraLimitSet:
+    | { track: LocalVideoMediaTrack; maxBitrate: number }
+    | undefined;
   if (budget !== undefined)
     combineLatest([
       screenShare$,
+      sendingCamera$,
       viewers$,
+      shareAudioBitrate$,
       shareSourceChanged$.pipe(startWith(undefined)),
     ])
       .pipe(scope.bind())
-      .subscribe(([track, viewers]) => {
+      .subscribe(([shareTrack, cameraTrack, viewers, audio]) => {
+        const camera = budgetedCamera(cameraTrack);
         const settings = screenShareSettings;
-        if (track === undefined || settings === undefined) {
-          serverLimits.share = undefined;
-          return;
-        }
-        const size = track.dimensions();
-        const scale = screenShareScale(settings, size);
-        const bitrate = screenShareBitrate(settings, size);
-        if (bitrate === undefined || size === undefined) return;
-        const limits = screenShareLimitsForBudget({
-          bitrate,
-          framerate: settings.maxFramerate ?? 30,
-          pixels: (size.width * size.height) / (scale * scale),
-          viewers,
-          budgetMbps: budget.mbps,
-          fromServer,
-          custom: settings.maxBitrate !== undefined,
-        });
-        logger.info(
-          `Screen share for ${viewers} viewer(s) within the ${budget.source}'s ${budget.mbps} Mbps: ${limits.maxBitrate} bps, ${limits.maxFramerate} fps`,
-        );
-        screenShareBudget = {
-          mbps: budget.mbps,
-          source: budget.source,
-          viewers,
-          maxBitrate: limits.maxBitrate,
-          maxFramerate: limits.maxFramerate,
-        };
-        serverLimits.share =
-          fromServer && limits.maxBitrate < bitrate
-            ? limits.maxBitrate
+        const size = shareTrack?.dimensions();
+        const bitrate =
+          settings && size ? screenShareBitrate(settings, size) : undefined;
+        const scale = settings && size ? screenShareScale(settings, size) : 1;
+        const share =
+          shareTrack !== undefined &&
+          size !== undefined &&
+          bitrate !== undefined
+            ? {
+                track: shareTrack,
+                chosen: bitrate,
+                pixels: (size.width * size.height) / (scale * scale),
+              }
             : undefined;
-        diag("budget", {
-          ...screenShareBudget,
-          uncappedBitrate: bitrate,
-          overBudget: limits.overBudget,
-          width: size.width / scale,
-          height: size.height / scale,
-        });
-        track.setEncodingLimits(limits).catch((e) => {
-          logger.error("Failed to change the screen share's encoding", e);
-        });
-      });
-  // The server's budget caps the camera's full layer the same way, and tells
-  // the share dialog what a share would get with the viewers there are
-  const cameraBitrate = options.cameraBitrate;
-  if (fromServer) {
-    viewers$.pipe(scope.bind()).subscribe((viewers) => {
-      setServerShareBudget({ mbps: budget.mbps, viewers });
-    });
-    scope.onEnd(() => setServerShareBudget(null));
-  }
-  if (fromServer && cameraBitrate !== undefined && cameraBitrate > 0)
-    combineLatest([camera$, viewers$])
-      .pipe(scope.bind())
-      .subscribe(([track, viewers]) => {
-        if (track === undefined) {
+        if (shareTrack === undefined || settings === undefined)
+          serverLimits.share = undefined;
+        if (
+          share !== undefined &&
+          settings !== undefined &&
+          size !== undefined
+        ) {
+          const limits = screenShareLimitsForBudget({
+            bitrate: share.chosen,
+            framerate: settings.maxFramerate ?? 30,
+            pixels: share.pixels,
+            viewers,
+            budgetMbps: budget.mbps,
+            fromServer,
+            custom: settings.maxBitrate !== undefined,
+            camera,
+            audio,
+          });
+          logger.info(
+            `Screen share for ${viewers} viewer(s) within the ${budget.source}'s ${budget.mbps} Mbps${camera ? ", beside the camera" : ""}: ${limits.maxBitrate} bps, ${limits.maxFramerate} fps`,
+          );
+          screenShareBudget = {
+            mbps: budget.mbps,
+            source: budget.source,
+            viewers,
+            maxBitrate: limits.maxBitrate,
+            maxFramerate: limits.maxFramerate,
+          };
+          serverLimits.share =
+            fromServer && limits.maxBitrate < share.chosen
+              ? limits.maxBitrate
+              : undefined;
+          diag("budget", {
+            ...screenShareBudget,
+            uncappedBitrate: share.chosen,
+            overBudget: limits.overBudget,
+            width: size.width / scale,
+            height: size.height / scale,
+            cameraBitrate: camera?.chosen,
+            audioBitrate: audio,
+          });
+          share.track.setEncodingLimits(limits).catch((e) => {
+            logger.error("Failed to change the screen share's encoding", e);
+          });
+        }
+        // The server's budget caps the camera's full layer, which divides
+        // it with the share
+        if (!fromServer) return;
+        if (cameraTrack === undefined || camera === undefined) {
           serverLimits.camera = undefined;
+          cameraLimitSet = undefined;
           return;
         }
-        const size = track.dimensions();
-        const maxBitrate = serverBudgetBitrate({
-          chosen: cameraBitrate,
-          pixels: size ? size.width * size.height : PIXELS_1080P,
-          viewers,
-          budgetMbps: budget.mbps,
-        });
+        const maxBitrate =
+          serverMemberBudget({
+            viewers,
+            budgetMbps: budget.mbps,
+            share: share && { chosen: share.chosen, pixels: share.pixels },
+            camera,
+            audio: share ? audio : 0,
+          }).camera ?? camera.chosen;
         serverLimits.camera =
-          maxBitrate < cameraBitrate ? maxBitrate : undefined;
+          maxBitrate < camera.chosen ? maxBitrate : undefined;
+        if (
+          cameraLimitSet?.track === cameraTrack &&
+          cameraLimitSet.maxBitrate === maxBitrate
+        )
+          return;
+        cameraLimitSet = { track: cameraTrack, maxBitrate };
         diag("camera_budget", {
           mbps: budget.mbps,
           viewers,
           maxBitrate,
-          chosenBitrate: cameraBitrate,
+          chosenBitrate: camera.chosen,
+          beside: share ? "share" : "nothing",
         });
-        track.setEncodingLimits({ maxBitrate }).catch((e) => {
+        cameraTrack.setEncodingLimits({ maxBitrate }).catch((e) => {
           logger.error("Failed to change the camera's encoding", e);
         });
       });
+  // The share dialog says what a share would get with the viewers there are
+  // and the camera as it is
+  if (fromServer) {
+    combineLatest([viewers$, sendingCamera$])
+      .pipe(scope.bind())
+      .subscribe(([viewers, cameraTrack]) => {
+        setServerShareBudget({
+          mbps: budget.mbps,
+          viewers,
+          camera: budgetedCamera(cameraTrack),
+        });
+      });
+    scope.onEnd(() => setServerShareBudget(null));
+  }
   // Unless it is the picker's own, a share's audio is a mix made here: one
   // track for as long as the share is on, with the sources and their gains
   // following the settings, so that they can change without republishing

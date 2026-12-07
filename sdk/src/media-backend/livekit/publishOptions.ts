@@ -132,10 +132,13 @@ export function screenShareAudioDeviceConstraints(
   return { deviceId: { exact: deviceId }, sampleRate: 48000, ...rawAudio };
 }
 
+/** The most a screen share's audio is sent at, in bits per second. */
+export const SCREEN_SHARE_AUDIO_BITRATE = 192_000;
+
 /** A screen share's audio is anything but a voice: stereo, at a music bitrate, never gated. */
 export const screenShareAudioPublishOptions: TrackPublishOptions = {
   source: Track.Source.ScreenShareAudio,
-  audioPreset: { maxBitrate: 192_000 },
+  audioPreset: { maxBitrate: SCREEN_SHARE_AUDIO_BITRATE },
   dtx: false,
   red: false,
   forceStereo: true,

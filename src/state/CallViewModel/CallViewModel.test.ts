@@ -65,6 +65,7 @@ import { MatrixRTCMode } from "../../config/ConfigOptions.ts";
 import { initializeWidget } from "../../widget.ts";
 import { computeUrlParams } from "../../UrlParams.ts";
 import {
+  type CallViewModel,
   callViewModelOptionsFromParams,
   initialPublishRequests,
 } from "./CallViewModel.ts";
@@ -72,10 +73,14 @@ import { type Handler, MuteState } from "../MuteStates.ts";
 import {
   type LocalVideoMediaTrack,
   type RTCParticipation,
+  SCREEN_SHARE_AUDIO_BITRATE,
+  screenShareBitrate,
   type VideoProcessor,
 } from "@element-hq/matrixrtc-sdk";
 import { type BackgroundEffectsState } from "../BackgroundEffects";
 import { serverShareBudget$ } from "../egressBudget";
+import { screenShareRequest } from "../screenShareOptions";
+import { screenShareAudioSource } from "../../settings/settings";
 
 initializeWidget();
 
@@ -2101,6 +2106,7 @@ describe("the server's egress budget", () => {
   const withCallViewModel = withCallViewModelInMode(MatrixRTCMode.Matrix_2_0);
   const inCallWithTwoOthers = {
     rtcMembers$: constant([localRtcMember, aliceRtcMember, bobRtcMember]),
+    videoEnabled: new Map([[localParticipant, constant(true)]]),
   };
 
   const localCamera = (participation: RTCParticipation): LocalVideoMediaTrack =>
@@ -2126,7 +2132,11 @@ describe("the server's egress budget", () => {
     expect(localCamera(participation!).setEncodingLimits).toHaveBeenCalledWith({
       maxBitrate: 2_000_000,
     });
-    expect(shown).toEqual({ mbps: 4, viewers: 2 });
+    expect(shown).toEqual({
+      mbps: 4,
+      viewers: 2,
+      camera: { chosen: 6_000_000, pixels: 1920 * 1080 },
+    });
   });
 
   it("never raises the camera above what was chosen", () => {
@@ -2143,6 +2153,111 @@ describe("the server's egress budget", () => {
     );
     expect(localCamera(participation!).setEncodingLimits).toHaveBeenCalledWith({
       maxBitrate: 1_700_000,
+    });
+  });
+
+  it("divides a viewer's part between the camera and a share with its sound", async () => {
+    // A system that can share a screen, and the share's sound from the picker
+    const mediaDevices = Object.getOwnPropertyDescriptor(
+      navigator,
+      "mediaDevices",
+    );
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getDisplayMedia: vi.fn() },
+    });
+    const audioChoice = screenShareAudioSource.getValue();
+    screenShareAudioSource.setValue("system");
+    onTestFinished(() => {
+      screenShareAudioSource.setValue(audioChoice);
+      if (mediaDevices === undefined)
+        Reflect.deleteProperty(navigator, "mediaDevices");
+      else Object.defineProperty(navigator, "mediaDevices", mediaDevices);
+    });
+    const size = { width: 2560, height: 1440 };
+    const sharing$ = new BehaviorSubject(false);
+    let participation: RTCParticipation | undefined;
+    let vm: CallViewModel | undefined;
+    withCallViewModel(
+      {
+        ...inCallWithTwoOthers,
+        sharingScreen: new Map([[localParticipant, sharing$]]),
+        screenShareSize: size,
+      },
+      (callViewModel, _session, { rtcParticipation }) => {
+        participation = rtcParticipation;
+        vm = callViewModel;
+      },
+      {
+        egressBudget: { mbps: 20, source: "server" },
+        cameraBitrate: 6_000_000,
+      },
+    );
+    const camera = localCamera(participation!);
+    // The camera alone: 10 Mbit/s for each of the two viewers holds it
+    expect(camera.setEncodingLimits).toHaveBeenLastCalledWith({
+      maxBitrate: 6_000_000,
+    });
+
+    vm!.toggleScreenSharing!();
+    sharing$.next(true);
+    await flushPromises();
+    const share = participation!.localMember$.value?.tracks$.value?.find(
+      (track) => track.source === "screenShare",
+    ) as LocalVideoMediaTrack;
+    const capture = screenShareRequest().capture;
+    const chosen = capture && screenShareBitrate(capture, size);
+    if (chosen === undefined) throw new Error("No bitrate for the share");
+    // 10 Mbit/s a viewer, less the sound's 0.192, divided as they ask
+    const left = 10_000_000 - SCREEN_SHARE_AUDIO_BITRATE;
+    expect(share.setEncodingLimits).toHaveBeenLastCalledWith({
+      maxBitrate: Math.round((left * chosen) / (chosen + 6_000_000)),
+      maxFramerate: 30,
+      overBudget: false,
+    });
+    expect(camera.setEncodingLimits).toHaveBeenLastCalledWith({
+      maxBitrate: Math.round((left * 6_000_000) / (chosen + 6_000_000)),
+    });
+
+    // The share over, the camera has the viewer's part to itself again
+    sharing$.next(false);
+    await flushPromises();
+    expect(camera.setEncodingLimits).toHaveBeenLastCalledWith({
+      maxBitrate: 6_000_000,
+    });
+  });
+
+  it("counts a camera only while it sends", () => {
+    const cameraOn$ = new BehaviorSubject(false);
+    let participation: RTCParticipation | undefined;
+    let shown: unknown;
+    withCallViewModel(
+      {
+        ...inCallWithTwoOthers,
+        videoEnabled: new Map([[localParticipant, cameraOn$]]),
+      },
+      (_vm, _session, { rtcParticipation }) => {
+        participation = rtcParticipation;
+        shown = serverShareBudget$.value;
+      },
+      {
+        egressBudget: { mbps: 4, source: "server" },
+        cameraBitrate: 6_000_000,
+      },
+    );
+    // Turned off, it is neither capped nor divided with a share
+    expect(
+      localCamera(participation!).setEncodingLimits,
+    ).not.toHaveBeenCalled();
+    expect(shown).toEqual({ mbps: 4, viewers: 2 });
+    cameraOn$.next(true);
+    expect(localCamera(participation!).setEncodingLimits).toHaveBeenCalledWith({
+      maxBitrate: 2_000_000,
+    });
+    expect(serverShareBudget$.value).toEqual({
+      mbps: 4,
+      viewers: 2,
+      camera: { chosen: 6_000_000, pixels: 1920 * 1080 },
     });
   });
 

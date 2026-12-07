@@ -11,6 +11,7 @@ import {
   type VideoCaptureSettings,
   type VideoCodec,
   type VideoEncodingLimits,
+  SCREEN_SHARE_AUDIO_BITRATE,
   screenShareBitrate,
   screenShareScale,
 } from "@element-hq/matrixrtc-sdk";
@@ -25,7 +26,12 @@ import {
   screenSharePreset,
   screenShareResolutionMode,
 } from "../settings/settings";
-import { type ServerShareBudget, serverBudgetBitrate } from "./egressBudget";
+import {
+  type BudgetedTrack,
+  type ServerShareBudget,
+  serverMemberBudget,
+} from "./egressBudget";
+import { shareAudioMode } from "./shareAudioSink";
 
 /**
  * The codec a screen share is sent with unless the user picks another: VP8,
@@ -242,20 +248,25 @@ export interface EgressBudgetInputs {
    * budget does not touch. The server's lowers it like any other.
    */
   custom: boolean;
+  /** Our camera's full layer, which is sent to the same viewers, while it is on. */
+  camera?: BudgetedTrack;
+  /** What the share's audio is sent at; 0 for none. */
+  audio?: number;
 }
 
 /**
  * The limits a screen share is encoded within so that the SFU, which sends
  * one copy to every viewer, stays inside its uplink.
  *
- * With the server's budget, the share gets that budget divided by the
- * viewers, down to a floor that keeps it usable and never above what was
- * chosen (see {@link serverBudgetBitrate}); the frame rate stays.
+ * With the server's budget, the share gets its part of that budget divided
+ * by the viewers, which it divides with the camera and the share's audio,
+ * down to a floor that keeps it usable and never above what was chosen (see
+ * {@link serverMemberBudget}); the frame rate stays.
  *
  * With the configuration's: 80% of the budget shared between the viewers,
- * for the automatic bitrate only. The bitrate does not go below a floor at
- * which the picture is still clean; from there on the frame rate gives way
- * instead.
+ * less what the camera and the share's audio take, for the automatic
+ * bitrate only. The bitrate does not go below a floor at which the picture
+ * is still clean; from there on the frame rate gives way instead.
  */
 export function screenShareLimitsForBudget({
   bitrate,
@@ -265,6 +276,8 @@ export function screenShareLimitsForBudget({
   budgetMbps,
   fromServer = false,
   custom,
+  camera,
+  audio = 0,
 }: EgressBudgetInputs): Required<VideoEncodingLimits> & {
   /** Whether a custom bitrate takes the SFU over its budget. */
   overBudget: boolean;
@@ -273,16 +286,23 @@ export function screenShareLimitsForBudget({
     return { maxBitrate: bitrate, maxFramerate: framerate, overBudget: false };
   if (fromServer)
     return {
-      maxBitrate: serverBudgetBitrate({
-        chosen: bitrate,
-        pixels,
-        viewers,
-        budgetMbps,
-      }),
+      maxBitrate:
+        serverMemberBudget({
+          viewers,
+          budgetMbps,
+          share: { chosen: bitrate, pixels },
+          camera,
+          audio,
+        }).share ?? bitrate,
       maxFramerate: framerate,
       overBudget: false,
     };
-  const perViewer = (budgetMbps * 1_000_000 * 0.8) / Math.max(1, viewers);
+  const perViewer = Math.max(
+    0,
+    (budgetMbps * 1_000_000 * 0.8) / Math.max(1, viewers) -
+      (camera?.chosen ?? 0) -
+      Math.max(0, audio),
+  );
   if (custom || bitrate <= perViewer)
     return {
       maxBitrate: bitrate,
@@ -328,11 +348,16 @@ export function expectedServerShareLimit(
   const chosen = screenShareBitrate(settings, size);
   if (chosen === undefined) return undefined;
   const scale = screenShareScale(settings, size);
-  const limit = serverBudgetBitrate({
-    chosen,
-    pixels: (size.width * size.height) / (scale * scale),
-    viewers: budget.viewers,
-    budgetMbps: budget.mbps,
-  });
+  const limit =
+    serverMemberBudget({
+      viewers: budget.viewers,
+      budgetMbps: budget.mbps,
+      share: { chosen, pixels: (size.width * size.height) / (scale * scale) },
+      camera: budget.camera,
+      audio:
+        shareAudioMode(choices.audio) === "none"
+          ? 0
+          : SCREEN_SHARE_AUDIO_BITRATE,
+    }).share ?? chosen;
   return limit < chosen ? limit : undefined;
 }

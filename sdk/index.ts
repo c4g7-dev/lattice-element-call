@@ -63,6 +63,7 @@ export {
 } from "./src/media-backend/livekit/LivekitBackend";
 // For a host that follows a screen share's encoding (a bitrate budget)
 export {
+  SCREEN_SHARE_AUDIO_BITRATE,
   screenShareBitrate,
   screenShareScale,
 } from "./src/media-backend/livekit/publishOptions";

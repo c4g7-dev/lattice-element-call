@@ -561,14 +561,30 @@ describe("the server's budget in the share dialog", () => {
   });
 
   it("says what the server limits the share to with the viewers there are", () => {
-    // 20 Mbit/s for 4 viewers: 5 each, below the 20 asked for
+    // 20 Mbit/s for 4 viewers: 5 each, below the 20 asked for, less the
+    // 0.192 of the share's sound
     setServerShareBudget({ mbps: 20, viewers: 4 });
     renderDialog(host());
     expect(screen.getByTestId("screenshare_server_limit")).toHaveTextContent(
-      "Limited by the server to 5 Mbps",
+      "Limited by the server to 4.8 Mbps",
     );
     // The configuration's warning is not the server's to give
     expect(screen.queryByText(/ignores the server's budget/)).toBeNull();
+  });
+
+  it("counts the camera that is on beside the share", () => {
+    // 5 Mbit/s a viewer less the sound: 4.808. In proportion to the 20
+    // asked for, a 1.7 Mbit/s 720p camera would get 0.38, below its 0.67
+    // floor: it keeps the floor and the share gets the rest
+    setServerShareBudget({
+      mbps: 20,
+      viewers: 4,
+      camera: { chosen: 1_700_000, pixels: 1280 * 720 },
+    });
+    renderDialog(host());
+    expect(screen.getByTestId("screenshare_server_limit")).toHaveTextContent(
+      "Limited by the server to 4.1 Mbps",
+    );
   });
 
   it("says nothing where the server's budget leaves the share alone", () => {

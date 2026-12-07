@@ -222,7 +222,9 @@ export const ShareAudioSources: FC<Props> = ({ live }) => {
             ? support.systemAudio === "live"
               ? t("screen_share_options.audio_system_live_switchable_hint")
               : t("screen_share_options.audio_system_live_hint")
-            : t("screen_share_options.audio_system_hint")
+            : support.platform === "windows" || support.platform === "macos"
+              ? t("screen_share_options.audio_system_whole_hint")
+              : t("screen_share_options.audio_system_hint")
           : mode === "mix"
             ? support.appAudio
               ? t("screen_share_options.audio_mix_hint")

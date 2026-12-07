@@ -258,6 +258,7 @@
     "audio_system_live_hint": "This share has the sound the screen picker handed over. Turning it off or choosing sources instead takes it away until you share again.",
     "audio_system_live_switchable_hint": "The whole system's sound is shared. It can be turned off and on again while you share.",
     "audio_system_new_share": "System audio only comes with a new share here: stop sharing and share again to add it.",
+    "audio_system_whole_hint": "The whole system's sound, which the screen picker hands over with the screen. It cannot be combined with other sources.",
     "audio_unavailable": "Previously selected source",
     "change_source": "Change window or screen",
     "change_source_busy": "Choosing…",

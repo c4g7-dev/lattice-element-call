@@ -79,6 +79,8 @@ export interface CallViewModelInputs {
   speaking: Map<Participant, Behavior<boolean>>;
   videoEnabled: Map<Participant, Behavior<boolean>>;
   sharingScreen: Map<Participant, Behavior<boolean>>;
+  /** The size a screen share reports it is sent at; none by default. */
+  screenShareSize: { width: number; height: number } | undefined;
   mediaDevices: MediaDevices;
   initialSyncState: SyncState;
   viewSize$: Behavior<{ width: number; height: number }>;
@@ -104,6 +106,7 @@ export function withCallViewModel(mode: MatrixRTCMode) {
       speaking = new Map(),
       videoEnabled = new Map(),
       sharingScreen = new Map(),
+      screenShareSize,
       mediaDevices = mockMediaDevices({}),
       initialSyncState = SyncState.Syncing,
       viewSize$ = constant({ width: 1000, height: 800 }),
@@ -170,7 +173,10 @@ export function withCallViewModel(mode: MatrixRTCMode) {
           ),
         ),
       });
-      const screenShare = mockVideoTrack({ source: "screenShare" });
+      const screenShare = mockVideoTrack({
+        source: "screenShare",
+        dimensions: () => screenShareSize,
+      });
       return scope.behavior(
         (sharingScreen.get(participant) ?? constant(false)).pipe(
           map((sharing) =>
