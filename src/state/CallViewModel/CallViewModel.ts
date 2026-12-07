@@ -70,7 +70,9 @@ import {
   showReactions,
   screenShareAudioMix,
   screenShareAudioSource,
+  watchStreamsAutomatically,
 } from "../../settings/settings";
+import { createWatching, type NamedViewer } from "../watching/watching.ts";
 import { isFirefox, platform } from "../../Platform";
 import { setPipEnabled$ } from "../../controls";
 import { TileStore } from "../TileStore";
@@ -407,6 +409,8 @@ export interface CallViewModel {
    * Whether we are sharing our screen.
    */
   sharingScreen$: Behavior<boolean>;
+  /** Who sees our screen share while we share, "You" never among them. */
+  shareViewers$: Behavior<NamedViewer[]>;
   /**
    * The last error from toggling screen sharing, until dismissed.
    */
@@ -749,6 +753,17 @@ export function createCallViewModel$(
     ),
   );
 
+  // Who watches which share: the others' are received only once watched
+  const watching = createWatching(scope, {
+    client,
+    roomId: matrixRoom.roomId,
+    self: { userId, deviceId },
+    localMember$: rtcParticipation.localMember$,
+    remoteMembers$: rtcParticipation.remoteMembers$,
+    automatic$: watchStreamsAutomatically.value$,
+    logger,
+  });
+
   const matrixRoomMembers$ = scope.behavior(
     fromEvent(matrixRoom, RoomStateEvent.Members).pipe(
       map(() => roomMembers(matrixRoom)),
@@ -839,6 +854,7 @@ export function createCallViewModel$(
             reaction$: scope.behavior(
               reactions$.pipe(map((v) => v[mediaId] ?? undefined)),
             ),
+            watching,
           });
         },
       ),
@@ -2084,6 +2100,7 @@ export function createCallViewModel$(
     leave,
     toggleScreenSharing: toggleScreenSharing,
     sharingScreen$: sharingScreen$,
+    shareViewers$: scope.behavior(watching.viewers$({ userId, deviceId }), []),
     camera$,
 
     tapScreen: (): void => screenTap$.next(),

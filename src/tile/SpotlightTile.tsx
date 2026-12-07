@@ -8,6 +8,7 @@ Please see LICENSE in the repository root for full details.
 import {
   type ComponentProps,
   type FC,
+  type ReactNode,
   type Ref,
   type RefAttributes,
   useCallback,
@@ -49,6 +50,8 @@ import { type RemoteUserMediaViewModel } from "../state/media/RemoteUserMediaVie
 import { type UserMediaViewModel } from "../state/media/UserMediaViewModel";
 import { type ScreenShareViewModel } from "../state/media/ScreenShareViewModel";
 import { type RemoteScreenShareViewModel } from "../state/media/RemoteScreenShareViewModel";
+import { type LocalScreenShareViewModel } from "../state/media/LocalScreenShareViewModel";
+import { ShareViewers, StreamPrompt } from "./ShareWatch";
 import { type MediaViewModel } from "../state/media/MediaViewModel";
 import { Slider } from "../Slider";
 import {
@@ -159,6 +162,9 @@ interface SpotlightScreenShareItemProps extends SpotlightMemberMediaItemBaseProp
   vm: ScreenShareViewModel;
   videoEnabled: boolean;
   volumeControls?: VolumeControls;
+  streamPrompt?: ReactNode;
+  viewers?: ReactNode;
+  stopWatching?: () => void;
 }
 
 const SpotlightScreenShareItem: FC<SpotlightScreenShareItemProps> = ({
@@ -166,6 +172,26 @@ const SpotlightScreenShareItem: FC<SpotlightScreenShareItemProps> = ({
   ...props
 }) => {
   return <MediaView videoFit="contain" mirror={false} {...props} />;
+};
+
+interface SpotlightLocalScreenShareItemProps extends SpotlightMemberMediaItemBaseProps {
+  vm: LocalScreenShareViewModel;
+}
+
+/** Our own share, with who sees it: always shown, none included. */
+const SpotlightLocalScreenShareItem: FC<SpotlightLocalScreenShareItemProps> = ({
+  vm,
+  ...props
+}) => {
+  const viewers = useBehavior(vm.viewers$);
+  return (
+    <SpotlightScreenShareItem
+      vm={vm}
+      videoEnabled
+      viewers={<ShareViewers viewers={viewers} focusable={props.focusable} />}
+      {...props}
+    />
+  );
 };
 
 interface SpotlightRemoteScreenShareItemProps extends SpotlightMemberMediaItemBaseProps {
@@ -177,12 +203,33 @@ const SpotlightRemoteScreenShareItem: FC<
 > = ({ vm, ...props }) => {
   const videoEnabled = useBehavior(vm.videoEnabled$);
   const audioEnabled = useBehavior(vm.audioEnabled$);
+  const watched = useBehavior(vm.watched$);
+  const viewers = useBehavior(vm.viewers$);
   return (
     <SpotlightScreenShareItem
       vm={vm}
       videoEnabled={videoEnabled}
       // A share without sound has nothing to turn down
       volumeControls={audioEnabled ? vm : undefined}
+      // Not watched: whose it is and the button to receive it, nothing else
+      streamPrompt={
+        watched ? undefined : (
+          <StreamPrompt
+            userId={props.userId}
+            displayName={props.displayName}
+            mxcAvatarUrl={props.mxcAvatarUrl}
+            onWatch={vm.watch}
+            focusable={props.focusable}
+            size={Math.min(props.targetWidth, props.targetHeight)}
+          />
+        )
+      }
+      viewers={
+        viewers.length > 0 ? (
+          <ShareViewers viewers={viewers} focusable={props.focusable} />
+        ) : undefined
+      }
+      stopWatching={watched ? vm.stopWatching : undefined}
       {...props}
     />
   );
@@ -212,7 +259,7 @@ const SpotlightMemberMediaItem: FC<SpotlightMemberMediaItemProps> = ({
   if (vm.type === "user")
     return <SpotlightUserMediaItem vm={vm} {...baseProps} />;
   return vm.local ? (
-    <SpotlightScreenShareItem vm={vm} videoEnabled {...baseProps} />
+    <SpotlightLocalScreenShareItem vm={vm} {...baseProps} />
   ) : (
     <SpotlightRemoteScreenShareItem vm={vm} {...baseProps} />
   );

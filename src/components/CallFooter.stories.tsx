@@ -186,6 +186,7 @@ export const Default: Story = {
     asOverlay: false,
     showModals: true,
     sharingScreen: false,
+    shareViewers: [],
     audioOutputSwitcher: undefined,
     reactionIdentifier: undefined,
     reactionData: undefined,

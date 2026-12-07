@@ -39,12 +39,18 @@ import { ReactionsSenderProvider } from "../reactions/useReactionsSender";
 import { E2eeType } from "../e2ee/e2eeType";
 import { type CallViewModel } from "../state/CallViewModel/CallViewModel";
 import { type Behavior } from "../state/Behavior";
+import { watchStreamsAutomatically } from "../settings/settings";
 
 /**
  * Clicking a tile to see it large, in the call as it is drawn: the tiles, the
  * strip, the spotlight and its pager, in a real browser, which snaps the
  * spotlight's pager as Lattice's does.
  */
+
+// The shares here are watched, as they are drawn whatever is focused: what
+// is clicked is the tile, not a share's Watch stream
+beforeEach(() => watchStreamsAutomatically.setValue(true));
+afterEach(() => watchStreamsAutomatically.setValue(false));
 
 const windows = [
   {

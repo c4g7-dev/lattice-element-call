@@ -258,6 +258,20 @@ export interface MediaTrack {
    */
   attach(element: HTMLMediaElement): void;
   detach(element: HTMLMediaElement): void;
+  /**
+   * Remote tracks only: whether the track is being received. A track of a
+   * source the participation receives only on request (`optInSources`)
+   * starts false; any other remote track is received as soon as it is
+   * published.
+   */
+  subscribed$?: Behavior<boolean>;
+  /**
+   * Remote tracks only: starts or stops receiving the track. Not received
+   * means not subscribed at the media server, so nothing of it is
+   * downloaded. Meant for the tracks of opt-in sources: the participation
+   * receives every other track by itself.
+   */
+  setSubscribed?(subscribed: boolean): void;
 }
 
 export interface AudioMediaTrack extends MediaTrack {

@@ -270,3 +270,69 @@ test("stream stats can be enabled before creating media", () => {
     });
   });
 });
+
+test("a screen share is received exactly while watched", () => {
+  const videoSubscribed = vi.fn();
+  const audioSubscribed = vi.fn();
+  const watched$ = new BehaviorSubject(false);
+  const watch = vi.fn(() => watched$.next(true));
+  const stopWatching = vi.fn(() => watched$.next(false));
+  const vm = mockRemoteScreenShare(
+    rtcMembership,
+    {},
+    [
+      mockVideoTrack({ source: "screenShare", setSubscribed: videoSubscribed }),
+      mockAudioTrack({
+        source: "screenShareAudio",
+        setSubscribed: audioSubscribed,
+      }),
+    ],
+    { watched$, watch, stopWatching },
+  );
+  const subs = [vm.videoEnabled$.subscribe(), vm.audioEnabled$.subscribe()];
+  onTestFinished(() => subs.forEach((s) => s.unsubscribe()));
+
+  // Not watched: nothing of it is wanted, nothing of it is shown or heard
+  expect(videoSubscribed).toHaveBeenLastCalledWith(false);
+  expect(audioSubscribed).toHaveBeenLastCalledWith(false);
+  expect(vm.watched$.value).toBe(false);
+  expect(vm.videoEnabled$.value).toBe(false);
+  expect(vm.audioEnabled$.value).toBe(false);
+
+  vm.watch();
+  expect(watch).toHaveBeenCalled();
+  expect(videoSubscribed).toHaveBeenLastCalledWith(true);
+  expect(audioSubscribed).toHaveBeenLastCalledWith(true);
+  expect(vm.videoEnabled$.value).toBe(true);
+  expect(vm.audioEnabled$.value).toBe(true);
+
+  vm.stopWatching();
+  expect(videoSubscribed).toHaveBeenLastCalledWith(false);
+  expect(audioSubscribed).toHaveBeenLastCalledWith(false);
+  expect(vm.videoEnabled$.value).toBe(false);
+});
+
+test("a share started again is received as the old one was", () => {
+  const first = vi.fn();
+  const second = vi.fn();
+  const tracks$ = new BehaviorSubject<MockTracks>([
+    mockVideoTrack({
+      id: "first",
+      source: "screenShare",
+      setSubscribed: first,
+    }),
+  ]);
+  const vm = mockRemoteScreenShare(rtcMembership, {}, tracks$, {
+    watched$: constant(true),
+  });
+  expect(vm.watched$.value).toBe(true);
+  expect(first).toHaveBeenLastCalledWith(true);
+  tracks$.next([
+    mockVideoTrack({
+      id: "second",
+      source: "screenShare",
+      setSubscribed: second,
+    }),
+  ]);
+  expect(second).toHaveBeenLastCalledWith(true);
+});

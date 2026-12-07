@@ -232,6 +232,13 @@ unconditionally select the container so we can use cqmin units */
   }
 }
 
+/* InterCom: who sees a share, in the corner the status would take */
+.viewers {
+  grid-area: status;
+  place-self: start;
+  z-index: 1;
+}
+
 .reactions {
   grid-area: reactions;
   place-self: start end;

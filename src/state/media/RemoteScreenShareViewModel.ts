@@ -11,7 +11,7 @@ import {
   type ObservableScope,
   trackBySource$,
 } from "@element-hq/matrixrtc-sdk";
-import { map } from "rxjs";
+import { combineLatest, map, type Observable } from "rxjs";
 
 import {
   type BaseScreenShareInputs,
@@ -19,33 +19,68 @@ import {
   createBaseScreenShare,
 } from "./ScreenShareViewModel";
 import { createVolumeControls, type VolumeControls } from "../VolumeControls";
+import { type NamedViewer } from "../watching/watching";
 
 export interface RemoteScreenShareViewModel
   extends BaseScreenShareViewModel, VolumeControls {
   local: false;
   /**
-   * Whether this screen share's video should be displayed.
+   * Whether this screen share's video should be displayed: it is watched and
+   * the call is not reconnecting.
    */
   videoEnabled$: Behavior<boolean>;
   /**
-   * Whether this screen share should be considered to have an audio track.
+   * Whether this screen share should be considered to have an audio track:
+   * it has one, and it is watched.
    */
   audioEnabled$: Behavior<boolean>;
+  /**
+   * Whether we receive it. Not watched, nothing of it is downloaded: the
+   * tile offers Watch stream instead.
+   */
+  watched$: Behavior<boolean>;
+  watch: () => void;
+  stopWatching: () => void;
+  /** Who sees it, us included where we watch. */
+  viewers$: Behavior<NamedViewer[]>;
 }
 
 export interface RemoteScreenShareInputs extends BaseScreenShareInputs {
   pretendToBeDisconnected$: Behavior<boolean>;
+  watched$: Observable<boolean>;
+  watch: () => void;
+  stopWatching: () => void;
+  viewers$: Observable<NamedViewer[]>;
 }
 
 export function createRemoteScreenShare(
   scope: ObservableScope,
-  { pretendToBeDisconnected$, ...inputs }: RemoteScreenShareInputs,
+  {
+    pretendToBeDisconnected$,
+    watched$: watchedInput$,
+    watch,
+    stopWatching,
+    viewers$,
+    ...inputs
+  }: RemoteScreenShareInputs,
 ): RemoteScreenShareViewModel {
   const audio$ = trackBySource$(
     scope,
     inputs.member.tracks$,
     "screenShareAudio",
   );
+  const video$ = trackBySource$(scope, inputs.member.tracks$, "screenShare");
+  const watched$ = scope.behavior(watchedInput$, false);
+
+  // The share's video and its audio are received exactly while watched, the
+  // tracks of a share started again included
+  combineLatest([watched$, video$, audio$])
+    .pipe(scope.bind())
+    .subscribe(([watched, video, audio]) => {
+      video?.setSubscribed?.(watched);
+      audio?.setSubscribed?.(watched);
+    });
+
   return {
     ...createBaseScreenShare(scope, inputs),
     ...createVolumeControls(scope, {
@@ -59,10 +94,20 @@ export function createRemoteScreenShare(
     }),
     local: false,
     videoEnabled$: scope.behavior(
-      pretendToBeDisconnected$.pipe(map((disconnected) => !disconnected)),
+      combineLatest(
+        [pretendToBeDisconnected$, watched$],
+        (disconnected, watched) => watched && !disconnected,
+      ),
     ),
     audioEnabled$: scope.behavior(
-      audio$.pipe(map((track) => track !== undefined)),
+      combineLatest(
+        [audio$, watched$],
+        (track, watched) => watched && track !== undefined,
+      ),
     ),
+    watched$,
+    watch,
+    stopWatching,
+    viewers$: scope.behavior(viewers$, []),
   };
 }
