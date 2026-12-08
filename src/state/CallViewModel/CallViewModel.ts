@@ -95,6 +95,8 @@ import { type BackgroundEffectsState } from "../BackgroundEffects";
 import { shallowEquals as arrayShallowEquals } from "../../utils/array";
 import { type MediaDevices } from "../MediaDevices";
 import {
+  type ScreenShareChoices,
+  screenShareCaptureSettings,
   screenShareChoices,
   screenShareLimitsForBudget,
   screenShareRequest,
@@ -119,6 +121,8 @@ import { createShareAudioMix, mixSourceKinds } from "../shareAudioMixer";
 import {
   createLiveShare,
   createLiveShareAudio,
+  type LiveShareQuality,
+  type LiveShareQualityApplied,
   setLiveShare,
   setShareSound,
 } from "../liveShare";
@@ -1795,6 +1799,8 @@ export function createCallViewModel$(
   // share may: heard twice otherwise
   interface ShareSession {
     settings?: VideoCaptureSettings;
+    /** What the share menu said at its start, as its Edit stream changed it since. */
+    choices: ScreenShareChoices;
     audioAsked: boolean;
     systemSound: boolean;
     budget: ShareDiagnostics["budget"];
@@ -1837,14 +1843,15 @@ export function createCallViewModel$(
       systemSoundTaken(share)
     )
       request.audio = false;
+    const choices = screenShareChoices();
     shareSessions.set(share, {
       settings: request.capture,
+      choices,
       audioAsked: request.audio !== false,
       systemSound:
         typeof request.audio === "object" && request.audio.kind === "system",
       budget: undefined,
     });
-    const choices = screenShareChoices();
     diag("screen_share_start", {
       ...(share > 1 && { share }),
       preset: choices.preset,
@@ -2173,6 +2180,65 @@ export function createCallViewModel$(
           return capture();
         })
       : capture();
+  // InterCom: a share's quality changed while it runs (its Edit stream): the
+  // capture and the encoding follow on the same publication, so the viewers
+  // keep watching. Where the capture cannot follow, a new capture of the same
+  // source, which the host gives without its picker; without such a host the
+  // share goes on with what its capture gives
+  const changeShareQuality = async (
+    share: number,
+    quality: LiveShareQuality,
+  ): Promise<LiveShareQualityApplied> => {
+    const session = shareSessions.get(share);
+    const choices: ScreenShareChoices = {
+      ...(session?.choices ?? screenShareChoices()),
+      preset: quality.preset,
+      resolution: quality.resolution,
+      customFramerate: quality.framerate,
+    };
+    const request: Extract<PublishRequest, { source: "screenShare" }> = {
+      source: "screenShare",
+      ...(share > 1 && { share }),
+      audio: false,
+      capture: screenShareCaptureSettings(choices),
+    };
+    const result = await rtcParticipation.changeScreenShareQuality(request);
+    let recaptured = false;
+    const prepareRecapture = shareCapture?.prepareRecapture;
+    if (
+      !result.followed &&
+      prepareRecapture !== undefined &&
+      shareCaptureCapabilities$.value?.recapture === true
+    )
+      try {
+        await inCaptureTurn(async () => {
+          if (!(await prepareRecapture(share)))
+            throw new Error("The host cannot capture the shared source again");
+          await rtcParticipation.changeScreenShareSource(request);
+        });
+        recaptured = true;
+      } catch (e) {
+        logger.warn("Could not capture the shared source again", e);
+      }
+    if (session !== undefined) {
+      session.settings = request.capture;
+      session.choices = choices;
+    }
+    diag("screen_share_quality", {
+      ...(share > 1 && { share }),
+      preset: quality.preset,
+      resolution: quality.resolution,
+      customFramerate: quality.framerate,
+      followed: result.followed,
+      recaptured,
+      width: result.width,
+      height: result.height,
+      frameRate: result.frameRate,
+    });
+    return !result.followed && !recaptured && result.frameRate !== undefined
+      ? { limitedTo: Math.round(result.frameRate) }
+      : {};
+  };
   // A further share's sound, turned on or off while it runs: the system's,
   // which the host that keeps shares apart gives without its picker
   const followShareSound = (
@@ -2268,6 +2334,18 @@ export function createCallViewModel$(
                 }),
               ),
             sourceChanged: shareSourceChanged$,
+            quality: {
+              initial: (): LiveShareQuality => {
+                const choices =
+                  shareSessions.get(share)?.choices ?? screenShareChoices();
+                return {
+                  preset: choices.preset,
+                  resolution: choices.resolution,
+                  framerate: choices.customFramerate,
+                };
+              },
+              apply: async (quality) => changeShareQuality(share, quality),
+            },
             // The shared window's app is another one now, or none for a screen
             onSourceSwapped:
               share === 1

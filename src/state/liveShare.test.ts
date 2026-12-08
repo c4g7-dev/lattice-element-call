@@ -10,7 +10,12 @@ import { BehaviorSubject, Subject } from "rxjs";
 import { type LocalVideoMediaTrack } from "@element-hq/matrixrtc-sdk";
 
 import { ObservableScope } from "./ObservableScope";
-import { createLiveShare, createLiveShareAudio, liveShare$ } from "./liveShare";
+import {
+  createLiveShare,
+  createLiveShareAudio,
+  liveShare$,
+  type LiveShareQuality,
+} from "./liveShare";
 import {
   liveShareAudio$,
   liveShareAudioError$,
@@ -247,6 +252,141 @@ describe("the controls of the share that is on", () => {
       changing: false,
       error: "change",
     });
+  });
+});
+
+describe("the quality of the share that is on", () => {
+  const sharp: LiveShareQuality = {
+    preset: "sharp",
+    resolution: "auto",
+    framerate: 0,
+  };
+  function setUp(apply = vi.fn().mockResolvedValue({})): {
+    screenShare$: BehaviorSubject<LocalVideoMediaTrack | undefined>;
+    apply: ReturnType<typeof vi.fn>;
+    changed: ReturnType<typeof vi.fn>;
+  } {
+    const screenShare$ = new BehaviorSubject<LocalVideoMediaTrack | undefined>(
+      undefined,
+    );
+    const sourceChanged = new Subject<void>();
+    const changed = vi.fn();
+    sourceChanged.subscribe(changed);
+    createLiveShare(scope, {
+      screenShare$,
+      host: fakeHost({ kind: "window", name: "Editor", displays: [] }),
+      changeSource: vi.fn(),
+      sourceChanged,
+      quality: { initial: () => sharp, apply },
+      canRotate: () => true,
+      makeProcessor: fakeProcessor,
+    });
+    return { screenShare$, apply, changed };
+  }
+
+  it("starts as the share was started", async () => {
+    const { screenShare$ } = setUp();
+    screenShare$.next(fakeTrack());
+    await flush();
+    expect(liveShare$.value).toMatchObject({
+      quality: sharp,
+      qualityBusy: false,
+    });
+  });
+
+  it("changes while the share runs, and its encoding limits follow", async () => {
+    const { screenShare$, apply, changed } = setUp();
+    screenShare$.next(fakeTrack());
+    await flush();
+    changed.mockClear();
+
+    liveShare$.value!.setQuality({ preset: "motion" });
+    // Shown at once, applied in turn
+    expect(liveShare$.value).toMatchObject({
+      quality: { ...sharp, preset: "motion" },
+      qualityBusy: true,
+    });
+    await flush();
+    expect(apply).toHaveBeenCalledWith({ ...sharp, preset: "motion" });
+    expect(changed).toHaveBeenCalledOnce();
+    expect(liveShare$.value).toMatchObject({ qualityBusy: false, error: null });
+
+    liveShare$.value!.setQuality({ resolution: "1080p", framerate: 60 });
+    await flush();
+    expect(apply).toHaveBeenLastCalledWith({
+      preset: "motion",
+      resolution: "1080p",
+      framerate: 60,
+    });
+  });
+
+  it("asks nothing for what is sent already", async () => {
+    const { screenShare$, apply } = setUp();
+    screenShare$.next(fakeTrack());
+    await flush();
+    liveShare$.value!.setQuality({ preset: "sharp" });
+    await flush();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("goes back to what is sent where the change fails", async () => {
+    const { screenShare$, apply, changed } = setUp(
+      vi.fn().mockRejectedValue(new Error("no")),
+    );
+    screenShare$.next(fakeTrack());
+    await flush();
+    changed.mockClear();
+    liveShare$.value!.setQuality({ preset: "low" });
+    await flush();
+    expect(apply).toHaveBeenCalledOnce();
+    expect(changed).not.toHaveBeenCalled();
+    expect(liveShare$.value).toMatchObject({
+      quality: sharp,
+      qualityBusy: false,
+      error: "quality",
+    });
+  });
+
+  it("says what the capture gives where it could not follow", async () => {
+    const { screenShare$ } = setUp(
+      vi.fn().mockResolvedValue({ limitedTo: 30 }),
+    );
+    screenShare$.next(fakeTrack());
+    await flush();
+    liveShare$.value!.setQuality({ framerate: 120 });
+    await flush();
+    expect(liveShare$.value).toMatchObject({
+      quality: { ...sharp, framerate: 120 },
+      qualityLimit: 30,
+    });
+  });
+
+  it("starts afresh with the next share", async () => {
+    const { screenShare$ } = setUp();
+    screenShare$.next(fakeTrack());
+    await flush();
+    liveShare$.value!.setQuality({ preset: "motion" });
+    await flush();
+    screenShare$.next(undefined);
+    screenShare$.next(fakeTrack());
+    await flush();
+    expect(liveShare$.value).toMatchObject({ quality: sharp });
+  });
+
+  it("is not offered where it cannot be changed", async () => {
+    const screenShare$ = new BehaviorSubject<LocalVideoMediaTrack | undefined>(
+      fakeTrack(),
+    );
+    createLiveShare(scope, {
+      screenShare$,
+      changeSource: vi.fn(),
+      sourceChanged: new Subject<void>(),
+      canRotate: () => false,
+    });
+    await flush();
+    expect(liveShare$.value?.quality).toBeUndefined();
+    liveShare$.value!.setQuality({ preset: "motion" });
+    expect(liveShare$.value?.qualityBusy).toBe(false);
   });
 });
 

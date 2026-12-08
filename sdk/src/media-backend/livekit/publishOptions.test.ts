@@ -12,6 +12,7 @@ import {
   screenShareCaptureOptions,
   screenSharePublishOptions,
   screenShareScale,
+  screenShareTrackConstraints,
   videoCaptureOptions,
   videoPublishOptions,
 } from "./publishOptions";
@@ -212,5 +213,32 @@ describe("screenSharePublishOptions", () => {
       video: { frameRate: { ideal: 30, max: 30 } },
       contentHint: "detail",
     });
+  });
+});
+
+describe("screenShareTrackConstraints", () => {
+  it("asks a share that is on for what a new capture is asked for", () => {
+    expect(
+      screenShareTrackConstraints({
+        resolution: { width: 1920, height: 1080, frameRate: 30 },
+      }),
+    ).toEqual({
+      width: { ideal: 1920 },
+      height: { ideal: 1080 },
+      frameRate: 30,
+    });
+    // As screenShareCaptureOptions asks for the source's own size
+    expect(
+      screenShareTrackConstraints({
+        resolution: { width: 0, height: 0, frameRate: 60 },
+      }),
+    ).toEqual({ frameRate: { ideal: 60, max: 60 } });
+  });
+
+  it("lifts every constraint where none is asked", () => {
+    expect(screenShareTrackConstraints(undefined)).toEqual({});
+    expect(
+      screenShareTrackConstraints({ resolution: { width: 0, height: 0 } }),
+    ).toEqual({});
   });
 });

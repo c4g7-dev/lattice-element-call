@@ -32,6 +32,7 @@ import {
   type MediaSource,
   type PublishRequest,
   type ScreenShareAudioSource,
+  type ScreenShareCaptureResult,
 } from "../../media-api";
 import { type EncryptionSystem } from "../../encryption";
 import {
@@ -231,6 +232,30 @@ export function createLivekitLocalMedia({
     if (!publisher)
       throw new MatrixRTCError("There is no screen share to change");
     await publisher.changeScreenShareSource(request);
+    rememberCapture(request);
+  };
+
+  // A reconnection publishes the share with the settings it has now
+  const rememberCapture = (
+    request: Extract<PublishRequest, { source: "screenShare" }>,
+  ): void => {
+    const wanted = desired.get(desiredKey("screenShare", request.share ?? 1));
+    if (
+      request.capture !== undefined &&
+      wanted?.request.source === "screenShare"
+    )
+      wanted.request = { ...wanted.request, capture: request.capture };
+  };
+
+  const changeScreenShareQuality = async (
+    request: Extract<PublishRequest, { source: "screenShare" }>,
+  ): Promise<ScreenShareCaptureResult> => {
+    const publisher = publisher$.value;
+    if (!publisher)
+      throw new MatrixRTCError("There is no screen share to change");
+    const result = await publisher.changeScreenShareQuality(request);
+    rememberCapture(request);
+    return result;
   };
 
   const setScreenShareAudio = async (
@@ -264,6 +289,7 @@ export function createLivekitLocalMedia({
     publish,
     unpublish,
     changeScreenShareSource,
+    changeScreenShareQuality,
     setScreenShareAudio,
     setAudioOutputDeviceId,
   };

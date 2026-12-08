@@ -37,6 +37,12 @@ export interface ShareCaptureCapabilities {
    * from before treats every request as about the share granted last.
    */
   shares?: boolean;
+  /**
+   * Whether the host can answer a second capture of what a share shows
+   * without its picker, for the picture alone (`prepareRecapture`): where a
+   * change of the share's quality needs a new capture.
+   */
+  recapture?: boolean;
 }
 
 /** An app with windows whose sound the host can capture on its own (Windows). */
@@ -125,6 +131,13 @@ export interface ShareCaptureHost {
     app: string,
     share?: number,
   ): Promise<{ armed: boolean; reason?: AppAudioRefusal }>;
+  /**
+   * Has the host answer the next capture with the source shared now (by
+   * this share, 1 where not given), the picture alone, without its picker:
+   * a new capture of it with other settings. Resolves false where it cannot.
+   * Absent on hosts from before it.
+   */
+  prepareRecapture?(share?: number): Promise<boolean>;
 }
 
 /** What the host is asked for to have the app of the shared window. */
@@ -148,6 +161,7 @@ export function parseCapabilities(
       appAudioReason: "os-version" as const,
     }),
     ...(v.shares === true && { shares: true }),
+    ...(v.recapture === true && { recapture: true }),
   };
 }
 
@@ -289,6 +303,20 @@ export function createWidgetShareCapture(
         } | null;
         return reply?.armed === true;
       } catch {
+        return false;
+      }
+    },
+    prepareRecapture: async (share) => {
+      try {
+        const reply = (await send({
+          op: "arm_recapture",
+          ...shareField(share),
+        })) as {
+          armed?: unknown;
+        } | null;
+        return reply?.armed === true;
+      } catch {
+        // A host from before it does not know the request
         return false;
       }
     },

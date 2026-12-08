@@ -22,6 +22,8 @@ import {
 import { type Behavior } from "./Behavior";
 import { type ObservableScope } from "./ObservableScope";
 import {
+  type ScreenSharePreset,
+  type ScreenShareResolutionMode,
   screenShareAudioSource,
   screenShareRotations,
 } from "../settings/settings";
@@ -54,6 +56,31 @@ import {
 import { shareAudioMode } from "./shareAudioSink";
 import { inCaptureTurn } from "./shareAppAudio";
 
+/** How a share is sent, as its Edit stream changes it while it runs. */
+export interface LiveShareQuality {
+  preset: ScreenSharePreset;
+  resolution: ScreenShareResolutionMode;
+  /** Frames a second; 0 for the preset's own. */
+  framerate: number;
+}
+
+/** What a change of a share's quality came to. */
+export interface LiveShareQualityApplied {
+  /**
+   * The frame rate the capture gives, where it gives less than was asked
+   * and nothing could make it give more (a new capture without the picker).
+   */
+  limitedTo?: number;
+}
+
+export function sameQuality(a: LiveShareQuality, b: LiveShareQuality): boolean {
+  return (
+    a.preset === b.preset &&
+    a.resolution === b.resolution &&
+    a.framerate === b.framerate
+  );
+}
+
 /** The share that is on, as its controls show it. */
 export interface LiveShareState {
   /** What is shared, once the host said; undefined where it cannot say. */
@@ -68,8 +95,17 @@ export interface LiveShareState {
   chosen: boolean;
   /** Whether the picker for another source is open. */
   changing: boolean;
+  /**
+   * How the share is sent, where it can be changed while it runs: as last
+   * asked, applied or about to be.
+   */
+  quality?: LiveShareQuality;
+  /** Whether a change of the quality is being applied. */
+  qualityBusy: boolean;
+  /** The frame rate the capture gives where it could not follow the last change. */
+  qualityLimit?: number;
   /** The last thing that failed, for the controls to say. */
-  error: "change" | "rotate" | null;
+  error: "change" | "rotate" | "quality" | null;
 }
 
 export interface LiveShareControls extends LiveShareState {
@@ -80,6 +116,11 @@ export interface LiveShareControls extends LiveShareState {
   changeSource: () => void;
   /** Turns the picture and remembers it for the screen; "auto" forgets it. */
   setRotation: (rotation: ShareRotation | "auto") => void;
+  /**
+   * Sends the share in another quality from now on, without stopping it:
+   * the viewers keep watching. Changes nothing where it cannot be changed.
+   */
+  setQuality: (change: Partial<LiveShareQuality>) => void;
 }
 
 /** The share that is on, with its controls; null while nothing is shared. */
@@ -176,6 +217,14 @@ interface LiveShareOptions {
   sourceChanged: Subject<void>;
   /** Told after the share shows another window or screen (not after a turn). */
   onSourceSwapped?: () => void;
+  /**
+   * How the share is sent from its start, and what sends it in another
+   * quality; absent where it cannot be changed while it runs.
+   */
+  quality?: {
+    initial: () => LiveShareQuality;
+    apply: (quality: LiveShareQuality) => Promise<LiveShareQualityApplied>;
+  };
   /** Whether this browser can turn frames; replaced in tests. */
   canRotate?: () => boolean;
   makeProcessor?: (rotation: ShareRotation) => RotationProcessor;
@@ -197,6 +246,7 @@ export function createLiveShare(
     changeSource,
     sourceChanged,
     onSourceSwapped,
+    quality: qualityOptions,
     canRotate = canRotateVideo,
     makeProcessor = createRotationProcessor,
   }: LiveShareOptions,
@@ -205,6 +255,9 @@ export function createLiveShare(
   let track: LocalVideoMediaTrack | undefined;
   let processor: RotationProcessor | undefined;
   let key: string | undefined;
+  // The quality the share is sent in, and the changes asked for and not yet applied
+  let appliedQuality: LiveShareQuality | undefined;
+  let qualityPending = 0;
   // Every step on the share's track is taken in turn
   let queue: Promise<void> = Promise.resolve();
   const inTurn = (step: () => Promise<void>): void => {
@@ -218,7 +271,12 @@ export function createLiveShare(
       publishControls(null);
       return;
     }
-    publishControls({ ...state, changeSource: change, setRotation });
+    publishControls({
+      ...state,
+      changeSource: change,
+      setRotation,
+      setQuality,
+    });
   };
   const update = (change: Partial<LiveShareState>): void => {
     if (state === null) return;
@@ -321,6 +379,42 @@ export function createLiveShare(
     });
   };
 
+  const setQuality = (change: Partial<LiveShareQuality>): void => {
+    if (
+      state === null ||
+      state.quality === undefined ||
+      qualityOptions === undefined
+    )
+      return;
+    const next = { ...state.quality, ...change };
+    if (sameQuality(next, state.quality)) return;
+    const shared = track;
+    qualityPending++;
+    update({ quality: next, qualityBusy: true, error: null });
+    inTurn(async () => {
+      try {
+        if (track !== shared) return;
+        const result = await qualityOptions.apply(next);
+        if (track !== shared) return;
+        appliedQuality = next;
+        update({ qualityLimit: result.limitedTo });
+        // The encoding limits follow the share's new settings
+        sourceChanged.next();
+      } catch (e) {
+        logger.warn("Could not change the quality of the screen share", e);
+        if (track !== shared) return;
+        // What is sent, unless another change is on its way
+        update({
+          error: "quality",
+          ...(qualityPending === 1 && { quality: appliedQuality }),
+        });
+      } finally {
+        qualityPending--;
+        if (track === shared) update({ qualityBusy: qualityPending > 0 });
+      }
+    });
+  };
+
   screenShare$
     .pipe(distinctUntilChanged(), scope.bind())
     .subscribe((shared) => {
@@ -329,14 +423,18 @@ export function createLiveShare(
       key = undefined;
       if (shared === undefined) {
         state = null;
+        appliedQuality = undefined;
         publish();
         return;
       }
+      appliedQuality = qualityOptions?.initial();
       state = {
         canRotate: false,
         rotation: 0,
         chosen: false,
         changing: false,
+        ...(appliedQuality !== undefined && { quality: appliedQuality }),
+        qualityBusy: false,
         error: null,
       };
       publish();

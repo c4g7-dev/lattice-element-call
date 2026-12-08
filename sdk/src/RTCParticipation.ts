@@ -305,6 +305,8 @@ export function createRTCParticipation(
         backend.local.unpublish(source, share),
       changeScreenShareSource: async (request) =>
         backend.local.changeScreenShareSource(request),
+      changeScreenShareQuality: async (request) =>
+        backend.local.changeScreenShareQuality(request),
       setScreenShareAudio: async (audio, share) =>
         backend.local.setScreenShareAudio(audio, share),
       keyRotationSuppressed$: createKeyRotationSuppressed$(scope, jsSdkSession),
