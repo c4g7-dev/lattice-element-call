@@ -158,6 +158,44 @@ what is fixed inside it. */
   container: element-call / size;
 }
 
+/* The layer the call's menus and tooltips float in (PopupLayer.tsx): the
+frame's size, letting the pointer through to what is under it, and the
+containing block of what floats in it, which is placed against it. Held where
+the call view is held, by the same rules: a menu open as the frame grows for
+the overlay moves with the call view in the same picture, where in the page's
+body it was drawn for one picture as far left and up of its button as the
+call is from the window's corner. */
+[data-intercom-popups] {
+  position: fixed;
+  left: 0;
+  top: 0;
+  inline-size: 100vw;
+  block-size: 100vh;
+  contain: layout;
+  pointer-events: none;
+}
+
+[data-intercom-popups] > * {
+  pointer-events: auto;
+}
+
+:root[data-intercom-overlay="pinned"] [data-intercom-popups] {
+  left: clamp(0px, var(--intercom-pin-grown) * 10000, var(--intercom-pin-x));
+  top: clamp(0px, var(--intercom-pin-grown) * 10000, var(--intercom-pin-y));
+}
+
+/* Menus open in their place and fade in there. Compound's slide 12px towards
+it over the fade, so that each was first drawn beside where it belongs. */
+@keyframes intercom-menu-in {
+  from {
+    opacity: 0;
+  }
+}
+
+[data-radix-popper-content-wrapper] > [role="menu"][data-state="open"] {
+  animation-name: intercom-menu-in;
+}
+
 /* The same for a call that had no place in the host's window when the dialog
 asked for it (folded away, or not on screen; see overlayHidesCall): none of
 it is drawn while the frame covers the window, and nothing in it is laid out

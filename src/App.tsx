@@ -36,6 +36,7 @@ import { Initializer } from "./initializer";
 import { type WidgetHelpers } from "./widget";
 import { useTheme } from "./useTheme";
 import { useHostOverlayPin } from "./useHostOverlay";
+import { PopupLayer } from "./PopupLayer";
 import { BackgroundEffectsProvider } from "./tracks/BackgroundEffectsContext";
 import { type AppViewModel } from "./state/AppViewModel";
 import { MediaDevicesContext } from "./MediaDevicesContext";
@@ -111,7 +112,8 @@ const BackgroundProvider: FC<SimpleProviderProps> = ({ children }) => {
 const ThemeProvider: FC<SimpleProviderProps> = ({ children }) => {
   useTheme();
   useHostOverlayPin();
-  return children;
+  // Menus and tooltips held in place with the call view, as it is
+  return <PopupLayer>{children}</PopupLayer>;
 };
 
 /** Wraps the app in an {@link AppBar}, if the params ask for one. */

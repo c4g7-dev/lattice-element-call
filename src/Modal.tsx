@@ -26,6 +26,7 @@ import overlayStyles from "./Overlay.module.css";
 import { useMediaQuery } from "./useMediaQuery";
 import { useRootElement } from "./RootElementContext";
 import { useHostOverlay } from "./useHostOverlay";
+import { DialogPopups } from "./PopupLayer";
 
 export interface Props {
   title: string;
@@ -140,7 +141,7 @@ export const Modal: FC<Props> = ({
                 </VisuallyHidden>
               </div>
               <div className={classNames(styles.body, classNameBody)}>
-                {children}
+                <DialogPopups>{children}</DialogPopups>
               </div>
             </div>
           </Drawer.Content>
@@ -208,7 +209,7 @@ export const Modal: FC<Props> = ({
                   <VisuallyHidden asChild>{titleNode}</VisuallyHidden>
                 ) : null}
                 <div className={classNames(styles.body, classNameBody)}>
-                  {children}
+                  <DialogPopups>{children}</DialogPopups>
                 </div>
               </div>
             </Glass>
