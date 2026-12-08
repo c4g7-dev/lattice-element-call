@@ -37,8 +37,10 @@ import { autoVideoFit } from "../utils/videoFit";
 import { type Transport } from "matrix-js-sdk/lib/matrixrtc";
 import { type VolumeControls } from "../state/VolumeControls";
 import { TileActions, useFullscreen } from "./TileActions";
-import { useFocusClick } from "./TileFocus";
+import { useFocusClick, useIsFocused } from "./TileFocus";
 import { useMergedRefs } from "../useMergedRefs";
+import { useShareZoom } from "./useShareZoom";
+import { formatZoom } from "./shareZoom";
 
 interface Props extends ComponentProps<typeof animated.div> {
   className?: string;
@@ -97,6 +99,13 @@ interface Props extends ComponentProps<typeof animated.div> {
   viewers?: ReactNode;
   /** A watched share's Stop watching, among the tile's actions. */
   stopWatching?: () => void;
+  /**
+   * Whether the picture can be zoomed into and moved while the tile is
+   * focused or full screen: a share's, not a camera's.
+   */
+  zoomable?: boolean;
+  /** Which of the member's shares this is, for its own pop-out window. */
+  share?: number;
 }
 
 export const MediaView: FC<Props> = ({
@@ -135,6 +144,8 @@ export const MediaView: FC<Props> = ({
   streamPrompt,
   viewers,
   stopWatching,
+  zoomable = false,
+  share = 1,
   ...props
 }) => {
   const tileElement = useRef<HTMLDivElement | null>(null);
@@ -164,6 +175,14 @@ export const MediaView: FC<Props> = ({
     videoElement.current = el;
     if (el !== null) setVideoAspectRatio(el.videoWidth / el.videoHeight);
   };
+  // A share shown large is read like a page: zoomed into and moved about
+  const focused = useIsFocused(focusId);
+  const fit = videoFit ?? autoVideoFit(videoAspectRatio, tileAspectRatio);
+  const zoom = useShareZoom(tileElement, videoElement, {
+    enabled: zoomable && shownVideo !== undefined && (focused || fullscreen),
+    keys: focused || fullscreen,
+    fit,
+  });
   const onResize = (ev: SyntheticEvent<HTMLVideoElement>) =>
     setVideoAspectRatio(
       ev.currentTarget.videoWidth / ev.currentTarget.videoHeight,
@@ -206,9 +225,7 @@ export const MediaView: FC<Props> = ({
       {...focusClick}
       data-testid="videoTile"
       data-video-enabled={video && videoEnabled}
-      data-video-fit={
-        videoFit ?? autoVideoFit(videoAspectRatio, tileAspectRatio)
-      }
+      data-video-fit={fit}
       data-background={background}
       {...props}
     >
@@ -319,10 +336,40 @@ export const MediaView: FC<Props> = ({
           warnings
         )}
         {primaryButton}
+        {zoom.scale > 1 && (
+          // Its own clicks, not the tile's: a double click here is two clicks
+          // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+          <div
+            className={styles.zoom}
+            data-testid="share_zoom"
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            <span
+              className={styles.zoomLevel}
+              aria-label={t("video_tile.zoom_level", {
+                zoom: formatZoom(zoom.scale),
+              })}
+            >
+              {formatZoom(zoom.scale)}
+            </span>
+            <button
+              type="button"
+              onClick={zoom.reset}
+              tabIndex={focusable ? undefined : -1}
+              data-testid="share_zoom_reset"
+            >
+              {t("video_tile.zoom_reset")}
+            </button>
+          </div>
+        )}
       </div>
       <TileActions
         video={shownVideo}
-        popoutId={`${userId}:${video?.source ?? "camera"}`}
+        popoutId={
+          share > 1
+            ? `${userId}:${video?.source ?? "camera"}:${share}`
+            : `${userId}:${video?.source ?? "camera"}`
+        }
         displayName={displayName}
         mirror={mirror}
         volume={volumeControls}

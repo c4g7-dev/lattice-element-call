@@ -15,8 +15,15 @@ import {
   popoutWindowName,
 } from "./popout";
 import { mockVideoTrack } from "../utils/test";
+import { type PopoutHost } from "../HostBridge";
+import { popoutStayOnTop } from "../settings/settings";
 
-const labels = { fullscreen: "Fullscreen", mute: "Mute", volume: "Volume" };
+const labels = {
+  fullscreen: "Fullscreen",
+  mute: "Mute",
+  volume: "Volume",
+  stayOnTop: "Stay on top",
+};
 
 /** A window as `window.open` returns it: a document of its own that can be closed. */
 function fakeWindow(): Window {
@@ -179,6 +186,119 @@ describe("openPopout", () => {
     slider.value = "40";
     slider.dispatchEvent(new Event("input"));
     expect(adjustPlaybackVolume).toHaveBeenCalledWith(0.4);
+  });
+
+  describe("Stay on top", () => {
+    const video = (): ReturnType<typeof mockVideoTrack> =>
+      mockVideoTrack({
+        mediaStreamTrack$: new BehaviorSubject<MediaStreamTrack | undefined>(
+          fakeTrack(),
+        ),
+      });
+    const host = (
+      can = true,
+    ): PopoutHost & {
+      setOnTop: ReturnType<typeof vi.fn>;
+    } => ({
+      canStayOnTop: vi.fn(async () => Promise.resolve(can)),
+      setOnTop: vi.fn(async (_name: string, on: boolean) =>
+        Promise.resolve(on),
+      ),
+    });
+    const toggle = (win: Window): HTMLButtonElement =>
+      win.document.querySelector<HTMLButtonElement>(
+        "[data-testid='popout_stay_on_top']",
+      )!;
+    afterEach(() => popoutStayOnTop.setValue(false));
+    // The host's answers, which are promises; the window's poll goes on
+    const settle = async (): Promise<void> => {
+      await vi.advanceTimersByTimeAsync(1);
+    };
+
+    test("keeps the window above the others through the host, and remembers it", async () => {
+      const desktop = host();
+      openPopout({
+        id: "@ada:example.org:screenShare:2",
+        title: "Ada",
+        video: video(),
+        labels,
+        host: desktop,
+      });
+      const button = toggle(opened[0]);
+      // Offered once the host says it can
+      expect(button.hidden).toBe(true);
+      await settle();
+      expect(button.hidden).toBe(false);
+      expect(button.textContent).toBe("Stay on top");
+      expect(button.getAttribute("aria-pressed")).toBe("false");
+      expect(desktop.setOnTop).not.toHaveBeenCalled();
+
+      button.click();
+      await settle();
+      // The window by the name it was opened with: the host knows no other
+      expect(desktop.setOnTop).toHaveBeenCalledWith(
+        "intercom-popout-_ada_example_org_screenShare_2",
+        true,
+      );
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+      expect(popoutStayOnTop.getValue()).toBe(true);
+
+      // The next window stays on top from the start
+      openPopout({
+        id: "@ben:example.org:camera",
+        title: "Ben",
+        video: video(),
+        labels,
+        host: desktop,
+      });
+      await settle();
+      expect(desktop.setOnTop).toHaveBeenLastCalledWith(
+        "intercom-popout-_ben_example_org_camera",
+        true,
+      );
+      expect(toggle(opened[1]).getAttribute("aria-pressed")).toBe("true");
+
+      toggle(opened[1]).click();
+      await settle();
+      expect(desktop.setOnTop).toHaveBeenLastCalledWith(
+        "intercom-popout-_ben_example_org_camera",
+        false,
+      );
+      expect(popoutStayOnTop.getValue()).toBe(false);
+    });
+
+    test("shows what the host did, where it could not", async () => {
+      const desktop = host();
+      desktop.setOnTop.mockResolvedValue(false);
+      openPopout({
+        id: "a",
+        title: "A",
+        video: video(),
+        labels,
+        host: desktop,
+      });
+      await settle();
+      toggle(opened[0]).click();
+      await settle();
+      expect(toggle(opened[0]).getAttribute("aria-pressed")).toBe("false");
+    });
+
+    test("is not offered in a browser, nor where the host cannot keep it on top", async () => {
+      openPopout({ id: "a", title: "A", video: video(), labels });
+      expect(toggle(opened[0])).toBeNull();
+      popoutStayOnTop.setValue(true);
+      const wayland = host(false);
+      openPopout({
+        id: "b",
+        title: "B",
+        video: video(),
+        labels,
+        host: wayland,
+      });
+      await settle();
+      expect(toggle(opened[1]).hidden).toBe(true);
+      expect(wayland.setOnTop).not.toHaveBeenCalled();
+    });
   });
 
   test("says so when the popup is blocked", () => {

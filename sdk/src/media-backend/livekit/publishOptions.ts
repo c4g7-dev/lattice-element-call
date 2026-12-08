@@ -112,6 +112,30 @@ export function screenShareCaptureOptions({
 }
 
 /**
+ * What the capture of a share that is on is given to follow other settings:
+ * the same size and frame rate a new capture is asked for (see
+ * {@link screenShareCaptureOptions} and LiveKit's own translation of them),
+ * so that a share changed while it runs is captured as one started so.
+ * Chromium reconfigures a screen's or a window's capture for them, up to the
+ * source's own size and frame rate as well as down.
+ */
+export function screenShareTrackConstraints(
+  capture: VideoCaptureSettings | undefined,
+): MediaTrackConstraints {
+  const resolution = capture?.resolution;
+  if (resolution === undefined) return {};
+  const fps = resolution.frameRate;
+  // The source's own size: no size at all, which lifts any asked for before
+  if (resolution.width === 0 || resolution.height === 0)
+    return fps === undefined ? {} : { frameRate: { ideal: fps, max: fps } };
+  return {
+    width: { ideal: resolution.width },
+    height: { ideal: resolution.height },
+    ...(fps !== undefined && { frameRate: fps }),
+  };
+}
+
+/**
  * What a capture is asked for that is made only for the system's sound, for
  * a share that is on: the picture is dropped at once, so it is asked for as
  * small and as seldom as the browser allows.

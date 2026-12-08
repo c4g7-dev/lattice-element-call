@@ -28,6 +28,7 @@ import {
   type MemberMedia,
   type PublishRequest,
   type ScreenShareAudioSource,
+  type ScreenShareCaptureResult,
 } from "./media-api";
 import { type MediaBackendFactory } from "./media-backend/api";
 import { type EncryptionSystem } from "./encryption";
@@ -211,6 +212,16 @@ export interface RTCParticipation {
   changeScreenShareSource(
     request: Extract<PublishRequest, { source: "screenShare" }>,
   ): Promise<void>;
+  /**
+   * Changes how the screen share that is on (the one the request's `share`
+   * names, 1 where it names none) is captured and encoded, to the request's
+   * capture settings, on the same publication: viewers keep watching.
+   * Resolves with what the capture gives now; where it does not follow, only
+   * a new capture of the source gives more. Rejects where nothing is shared.
+   */
+  changeScreenShareQuality(
+    request: Extract<PublishRequest, { source: "screenShare" }>,
+  ): Promise<ScreenShareCaptureResult>;
   /**
    * Changes where the audio of the screen share that is on comes from: none,
    * the system's (a new capture of the shared source for its sound), a

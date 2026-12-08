@@ -7,11 +7,13 @@ Please see LICENSE in the repository root for full details.
 
 import {
   type ComponentProps,
+  createContext,
   type FC,
   type ReactNode,
   type Ref,
   type RefAttributes,
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -64,6 +66,9 @@ import { type RingingMediaViewModel } from "../state/media/RingingMediaViewModel
 import { RingingStatus } from "./RingingStatus";
 import { useRootElement } from "../RootElementContext";
 import { type Transport } from "matrix-js-sdk/lib/matrixrtc";
+
+/** Whether the shares of a spotlight can be zoomed into: not in a picture in a corner. */
+const ShareZoomContext = createContext(true);
 
 interface SpotlightItemBaseProps {
   ref?: Ref<HTMLDivElement>;
@@ -171,7 +176,17 @@ const SpotlightScreenShareItem: FC<SpotlightScreenShareItemProps> = ({
   vm,
   ...props
 }) => {
-  return <MediaView videoFit="contain" mirror={false} {...props} />;
+  const zoomable = useContext(ShareZoomContext);
+  return (
+    <MediaView
+      videoFit="contain"
+      mirror={false}
+      // Read like a page while focused or full screen: zoomed and moved
+      zoomable={zoomable}
+      share={vm.share}
+      {...props}
+    />
+  );
 };
 
 interface SpotlightLocalScreenShareItemProps extends SpotlightMemberMediaItemBaseProps {
@@ -477,6 +492,8 @@ interface Props {
    */
   itemClassName?: string;
   style?: ComponentProps<typeof animated.div>["style"];
+  /** Whether a share shown focused or full screen can be zoomed into. */
+  zoomable?: boolean;
 }
 
 export const SpotlightTile: FC<Props> = ({
@@ -493,6 +510,7 @@ export const SpotlightTile: FC<Props> = ({
   className,
   itemClassName,
   style,
+  zoomable = true,
 }) => {
   const { t } = useTranslation();
   const rootElement = useRootElement();
@@ -605,26 +623,28 @@ export const SpotlightTile: FC<Props> = ({
         </button>
       )}
       <div className={styles.contents}>
-        {media.map((vm) => (
-          <SpotlightItem
-            key={vm.id}
-            vm={vm}
-            targetWidth={targetWidth}
-            targetHeight={targetHeight}
-            showRingingStatus={showRingingStatus}
-            showNameTags={showNameTags}
-            background={background}
-            focusable={focusable}
-            intersectionObserver$={intersectionObserver$}
-            // This is how we get the container to scroll to the right media
-            // when the previous/next buttons are clicked: we temporarily
-            // remove all scroll snap points except for just the one media
-            // that we want to bring into view
-            snap={scrollToId === null || scrollToId === vm.id}
-            className={itemClassName}
-            aria-hidden={(scrollToId ?? visibleId) !== vm.id}
-          />
-        ))}
+        <ShareZoomContext.Provider value={zoomable}>
+          {media.map((vm) => (
+            <SpotlightItem
+              key={vm.id}
+              vm={vm}
+              targetWidth={targetWidth}
+              targetHeight={targetHeight}
+              showRingingStatus={showRingingStatus}
+              showNameTags={showNameTags}
+              background={background}
+              focusable={focusable}
+              intersectionObserver$={intersectionObserver$}
+              // This is how we get the container to scroll to the right media
+              // when the previous/next buttons are clicked: we temporarily
+              // remove all scroll snap points except for just the one media
+              // that we want to bring into view
+              snap={scrollToId === null || scrollToId === vm.id}
+              className={itemClassName}
+              aria-hidden={(scrollToId ?? visibleId) !== vm.id}
+            />
+          ))}
+        </ShareZoomContext.Provider>
       </div>
 
       <div className={styles.bottomRightButtons}>

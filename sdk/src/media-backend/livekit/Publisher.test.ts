@@ -32,6 +32,7 @@ import {
   type HandedOverTrack,
   type LocalMedia,
   type PublishRequest,
+  type VideoCaptureSettings,
   type VideoProcessor,
 } from "../../media-api";
 import { flushPromises } from "../../utils/test";
@@ -598,9 +599,213 @@ describe("Publisher", () => {
           expect(next[0].stop).toHaveBeenCalled();
         });
 
+        describe("its quality", () => {
+          // A share whose capture follows constraints as Chromium's does: up
+          // to the source's own size, the frame rate asked for
+          function following(
+            source = { width: 2560, height: 1440 },
+            maxFramerate = 120,
+          ): {
+            tracks: LocalTrack[];
+            capture: MediaStreamTrack & {
+              applyConstraints: ReturnType<typeof vi.fn>;
+            };
+            setDegradationPreference: ReturnType<typeof vi.fn>;
+          } {
+            const tracks = replaceable({ ...source, frameRate: 30 });
+            let settings: MediaTrackSettings = { ...source, frameRate: 30 };
+            const capture = {
+              contentHint: "detail",
+              getSettings: () => settings,
+              applyConstraints: vi.fn(async (c: MediaTrackConstraints) => {
+                const ideal = (v: unknown): number | undefined =>
+                  typeof v === "number"
+                    ? v
+                    : (v as { ideal?: number } | undefined)?.ideal;
+                const width = ideal(c.width);
+                const height = ideal(c.height);
+                const fit =
+                  width && height
+                    ? Math.max(1, source.width / width, source.height / height)
+                    : 1;
+                settings = {
+                  width: Math.round(source.width / fit),
+                  height: Math.round(source.height / fit),
+                  frameRate: Math.min(maxFramerate, ideal(c.frameRate) ?? 30),
+                };
+                return Promise.resolve();
+              }),
+            } as unknown as MediaStreamTrack & {
+              applyConstraints: ReturnType<typeof vi.fn>;
+            };
+            const setDegradationPreference = vi
+              .fn()
+              .mockResolvedValue(undefined);
+            Object.assign(tracks[0], {
+              mediaStreamTrack: capture,
+              simulcastCodecs: new Map(),
+              getProcessor: () => undefined,
+              setDegradationPreference,
+            });
+            return { tracks, capture, setDegradationPreference };
+          }
+          const motion: VideoCaptureSettings = {
+            resolution: { width: 0, height: 0, frameRate: 60 },
+            maxFramerate: 60,
+            autoBitrate: {
+              base: 6_400_000,
+              bitsPerPixel: 4.8,
+              min: 10_000_000,
+              max: 50_000_000,
+            },
+            codec: "vp8",
+            contentHint: "motion",
+            simulcast: false,
+            degradationPreference: "balanced",
+          };
+
+          it("changes the capture and the encoding on the same publication", async () => {
+            const { tracks, capture, setDegradationPreference } = following();
+            vi.spyOn(participant, "createScreenTracks").mockResolvedValueOnce(
+              tracks,
+            );
+            await publisher.publish(sharp);
+            const shared = track(Track.Source.ScreenShare)!;
+            const published = vi.mocked(participant.publishTrack).mock.calls
+              .length;
+
+            const result = await publisher.changeScreenShareQuality({
+              source: "screenShare",
+              capture: motion,
+            });
+
+            // The source's own size at 60 frames a second
+            expect(capture.applyConstraints).toHaveBeenCalledWith({
+              frameRate: { ideal: 60, max: 60 },
+            });
+            expect(result).toEqual({
+              followed: true,
+              width: 2560,
+              height: 1440,
+              frameRate: 60,
+            });
+            expect(capture.contentHint).toBe("motion");
+            expect(params.encodings[0]).toMatchObject({
+              maxBitrate: Math.round(6_400_000 + 2560 * 1440 * 4.8),
+              maxFramerate: 60,
+              scaleResolutionDownBy: 1,
+            });
+            expect(setDegradationPreference).toHaveBeenCalledWith("balanced");
+            // Nothing published again, nothing captured again: the viewers
+            // keep their subscription
+            expect(participant.publishTrack).toHaveBeenCalledTimes(published);
+            expect(participant.unpublishTrack).not.toHaveBeenCalled();
+            expect(participant.createScreenTracks).toHaveBeenCalledOnce();
+            expect(track(Track.Source.ScreenShare)).toBe(shared);
+            // Kept for LiveKit's own re-encoding and a republish
+            const publication = [
+              ...participant.trackPublications.values(),
+            ].find((p) => p.track === shared)!;
+            expect(publication.options?.screenShareEncoding).toMatchObject({
+              maxFramerate: 60,
+            });
+            expect(
+              (shared as LocalVideoTrack).publishOptions?.degradationPreference,
+            ).toBe("balanced");
+          });
+
+          it("asks a fixed size as a new capture is asked for it", async () => {
+            const { tracks, capture } = following();
+            vi.spyOn(participant, "createScreenTracks").mockResolvedValueOnce(
+              tracks,
+            );
+            await publisher.publish(sharp);
+
+            const result = await publisher.changeScreenShareQuality({
+              source: "screenShare",
+              capture: {
+                ...motion,
+                resolution: { width: 1280, height: 720, frameRate: 15 },
+                maxFramerate: 15,
+              },
+            });
+
+            expect(capture.applyConstraints).toHaveBeenCalledWith({
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+              frameRate: 15,
+            });
+            expect(result).toMatchObject({ width: 1280, height: 720 });
+            expect(params.encodings[0]).toMatchObject({ maxFramerate: 15 });
+          });
+
+          it("says where the capture gives less than asked", async () => {
+            const { tracks } = following(undefined, 30);
+            vi.spyOn(participant, "createScreenTracks").mockResolvedValueOnce(
+              tracks,
+            );
+            await publisher.publish(sharp);
+
+            const result = await publisher.changeScreenShareQuality({
+              source: "screenShare",
+              capture: motion,
+            });
+
+            expect(result).toMatchObject({ followed: false, frameRate: 30 });
+          });
+
+          it("says so where the capture refuses the new settings, and still re-encodes", async () => {
+            const { tracks, capture } = following();
+            capture.applyConstraints.mockRejectedValueOnce(
+              new DOMException("No", "OverconstrainedError"),
+            );
+            vi.spyOn(participant, "createScreenTracks").mockResolvedValueOnce(
+              tracks,
+            );
+            await publisher.publish(sharp);
+
+            const result = await publisher.changeScreenShareQuality({
+              source: "screenShare",
+              capture: motion,
+            });
+
+            expect(result.followed).toBe(false);
+            expect(params.encodings[0]).toMatchObject({ maxFramerate: 60 });
+          });
+
+          it("changes the share it names, and refuses where it is not on", async () => {
+            const first = following();
+            const second = following({ width: 1920, height: 1080 });
+            vi.spyOn(participant, "createScreenTracks")
+              .mockResolvedValueOnce(first.tracks)
+              .mockResolvedValueOnce(second.tracks);
+            await publisher.publish(sharp);
+            await publisher.publish({ ...sharp, share: 2, audio: false });
+
+            await publisher.changeScreenShareQuality({
+              source: "screenShare",
+              share: 2,
+              capture: motion,
+            });
+
+            expect(second.capture.applyConstraints).toHaveBeenCalled();
+            expect(first.capture.applyConstraints).not.toHaveBeenCalled();
+            await expect(
+              publisher.changeScreenShareQuality({
+                source: "screenShare",
+                share: 3,
+                capture: motion,
+              }),
+            ).rejects.toThrow();
+          });
+        });
+
         it("refuses where nothing is shared", async () => {
           await expect(
             publisher.changeScreenShareSource(sharp),
+          ).rejects.toThrow();
+          await expect(
+            publisher.changeScreenShareQuality(sharp),
           ).rejects.toThrow();
           await expect(publisher.setScreenShareAudio(false)).rejects.toThrow();
         });

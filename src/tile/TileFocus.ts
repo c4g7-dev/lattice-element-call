@@ -27,12 +27,21 @@ export { focusKey } from "../state/layoutMedia";
 export interface TileFocus {
   /** Focuses the media of that key, or lets go of it when it is the focused one. */
   toggle: (key: string) => void;
+  /** The key of the media focused now, if any. */
+  focused?: string | null;
 }
 
 /** Set by the call view; absent where tiles cannot be focused (the lobby, a pop-out). */
 export const TileFocusContext = createContext<TileFocus | null>(null);
 
-const INTERACTIVE =
+/** Whether the media of that key is the one focused now. */
+export function useIsFocused(key: string | undefined): boolean {
+  const focus = useContext(TileFocusContext);
+  return key !== undefined && (focus?.focused ?? null) === key;
+}
+
+/** What has a job of its own inside a tile: a click there is not the tile's. */
+export const INTERACTIVE =
   "button, a, input, select, textarea, [role='slider'], [role='menu'], [role='menuitem'], [role='dialog']";
 
 interface FocusClickHandlers {

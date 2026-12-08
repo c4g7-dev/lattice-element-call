@@ -6,7 +6,13 @@ Please see LICENSE in the repository root for full details.
 */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@vector-im/compound-web";
 import { type ReactNode } from "react";
@@ -477,9 +483,12 @@ describe("the Edit stream dialog", () => {
     detected: { rotation: 270, via: "display" },
     chosen: false,
     changing: false,
+    quality: { preset: "sharp", resolution: "auto", framerate: 0 },
+    qualityBusy: false,
     error: null,
     changeSource: vi.fn(),
     setRotation: vi.fn(),
+    setQuality: vi.fn(),
     ...state,
   });
   beforeEach(() => liveShareAudio$.next("mix"));
@@ -532,6 +541,59 @@ describe("the Edit stream dialog", () => {
     renderDialog(host(), { live: true });
     expect(screen.getByRole("radio", { name: "90°" })).toBeChecked();
     expect(screen.getByText(/remembered for this screen/)).toBeVisible();
+  });
+
+  it("changes the quality of the share while it runs, as the share dialog has it", async () => {
+    const live = controls();
+    liveShare$.next(live);
+    screenSharePreset.setValue("low");
+    const user = userEvent.setup();
+    renderDialog(host(), { live: true });
+    const quality = screen.getByTestId("share_quality");
+    expect(quality).toHaveTextContent("Quality");
+    // The share's own, not the share dialog's for the next share
+    expect(screen.getByRole("radio", { name: "Text / sharp" })).toBeChecked();
+    expect(quality).toHaveTextContent(/viewers keep watching/);
+    await user.click(screen.getByRole("radio", { name: "Motion / smooth" }));
+    expect(live.setQuality).toHaveBeenCalledWith({ preset: "motion" });
+    await user.selectOptions(screen.getByLabelText("Resolution"), "1080p");
+    expect(live.setQuality).toHaveBeenCalledWith({ resolution: "1080p" });
+    await user.selectOptions(screen.getByLabelText("Frame rate"), "60");
+    expect(live.setQuality).toHaveBeenCalledWith({ framerate: 60 });
+    // The share dialog's choices stay as they were
+    expect(screenSharePreset.getValue()).toBe("low");
+    screenSharePreset.setValue("sharp");
+  });
+
+  it("sends Low bandwidth at 720p, and says what the capture gives or that the change failed", () => {
+    liveShare$.next(
+      controls({
+        quality: { preset: "low", resolution: "auto", framerate: 0 },
+        qualityLimit: 30,
+      }),
+    );
+    renderDialog(host(), { live: true });
+    expect(screen.getByLabelText("Resolution")).toBeDisabled();
+    expect(screen.getByLabelText("Resolution")).toHaveDisplayValue("720p");
+    expect(screen.getByLabelText("Frame rate")).toHaveDisplayValue(
+      "Auto (15 fps)",
+    );
+    expect(screen.getByTestId("share_quality_note")).toHaveTextContent(
+      "at most 30 fps",
+    );
+    // Said, not alarmed: the stream runs, only lower than asked
+    expect(screen.getByTestId("share_quality_note")).toHaveAttribute(
+      "data-warning",
+      "false",
+    );
+    act(() => liveShare$.next(controls({ error: "quality" })));
+    expect(screen.getByTestId("share_quality_note")).toHaveTextContent(
+      "could not be changed",
+    );
+    expect(screen.getByTestId("share_quality_note")).toHaveAttribute(
+      "data-warning",
+      "true",
+    );
   });
 
   it("offers no turn for a window", () => {

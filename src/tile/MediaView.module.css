@@ -336,3 +336,65 @@ unconditionally select the container so we can use cqmin units */
 .media:fullscreen .bg {
   border-radius: 0;
 }
+
+/* InterCom: a share shown large, zoomed into and moved about (useShareZoom).
+   The gestures are the zoom's, not the browser's scrolling and pinching. */
+.media[data-zoomable="true"] {
+  touch-action: none;
+}
+
+.media[data-zoomed="true"] video {
+  cursor: grab;
+  /* The picture only moves: no transition, so it follows the pointer */
+  will-change: transform;
+}
+
+.media[data-dragging="true"] video {
+  cursor: grabbing;
+}
+
+/* How far in, and the way back: at the foot, clear of the name and of the
+   controls drawn over the tile */
+.zoom {
+  grid-area: 1 / 1 / -1 / -1;
+  place-self: end center;
+  margin-block-end: calc(var(--media-view-fg-lift, 0px) + var(--cpd-space-1x));
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--cpd-space-1x);
+  padding: var(--cpd-space-1x);
+  padding-inline-start: var(--cpd-space-3x);
+  color: var(--cpd-color-text-primary);
+  background: var(--cpd-color-bg-canvas-default);
+  border: 1px solid var(--cpd-color-border-interactive-secondary);
+  border-radius: var(--intercom-radius-control, var(--cpd-radius-pill-effect));
+  box-shadow: var(--small-drop-shadow);
+  user-select: none;
+}
+
+.zoomLevel {
+  font: var(--cpd-font-body-sm-semibold);
+  font-variant-numeric: tabular-nums;
+  min-inline-size: 3.5ch;
+}
+
+.zoom button {
+  appearance: none;
+  border: none;
+  border-radius: var(--intercom-radius-control, var(--cpd-radius-pill-effect));
+  padding: var(--cpd-space-1x) var(--cpd-space-2x);
+  font: var(--cpd-font-body-sm-medium);
+  color: var(--cpd-color-text-primary);
+  background: var(--cpd-color-bg-subtle-secondary);
+  cursor: pointer;
+}
+
+.zoom button:hover {
+  background: var(--cpd-color-bg-subtle-primary);
+}
+
+.zoom button:focus-visible {
+  outline: 2px solid var(--cpd-color-border-focused);
+  outline-offset: 1px;
+}

@@ -81,6 +81,20 @@ export type ScreenShareAudioSource =
    */
   | { kind: "track"; track: MediaStreamTrack };
 
+/** What the capture of a screen share gives after a change of its settings. */
+export interface ScreenShareCaptureResult {
+  /**
+   * Whether the capture follows what was asked: false where it refused the
+   * new settings or gives a lower frame rate. Only a new capture of the
+   * source gives more then.
+   */
+  followed: boolean;
+  /** The size and frame rate the capture gives now, where it says. */
+  width?: number;
+  height?: number;
+  frameRate?: number;
+}
+
 /** How a published video track is encoded from now on, without republishing. */
 export interface VideoEncodingLimits {
   maxBitrate?: number;

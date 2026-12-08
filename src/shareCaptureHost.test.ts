@@ -145,6 +145,25 @@ describe("several shares", () => {
       Promise.reject(new Error("unknown op")),
     );
     await expect(host.beginCapture!(2)).resolves.toBeUndefined();
+    await expect(host.shareStarted!(2)).resolves.toBeUndefined();
+    await expect(host.shareEnded!()).resolves.toBeUndefined();
+  });
+
+  it("says when a share is on and when it is off, the first as before", async () => {
+    const send = vi.fn<(data: object) => Promise<unknown>>(async () =>
+      Promise.resolve({}),
+    );
+    const host = createWidgetShareCapture(send);
+    await host.shareStarted!(1);
+    await host.shareStarted!(3);
+    await host.shareEnded!(3);
+    await host.shareEnded!();
+    expect(send.mock.calls.map(([data]) => data)).toEqual([
+      { op: "share_started" },
+      { op: "share_started", share: 3 },
+      { op: "share_ended", share: 3 },
+      { op: "share_ended" },
+    ]);
   });
 });
 

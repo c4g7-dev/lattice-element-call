@@ -195,6 +195,74 @@ const Summary: FC = () => {
 };
 
 /**
+ * The size and frame rate a share is sent at, under its preset: the share
+ * dialog's for the next share, Edit stream's for the share that is on.
+ */
+const QualityPair: FC<{
+  preset: ScreenSharePreset;
+  resolution: ScreenShareResolutionMode;
+  /** 0 for the preset's own. */
+  framerate: number;
+  onResolution: (resolution: ScreenShareResolutionMode) => void;
+  onFramerate: (framerate: number) => void;
+}> = ({ preset, resolution, framerate, onResolution, onFramerate }) => {
+  const { t } = useTranslation();
+  const presetFramerate = effectiveFramerate(preset, 0);
+  return (
+    <div className={styles.pair}>
+      <Field label={t("screen_share_options.resolution")}>
+        {(id) => (
+          <select
+            id={id}
+            value={preset === "low" ? "low" : resolution}
+            disabled={preset === "low"}
+            onChange={(e) =>
+              onResolution(e.target.value as ScreenShareResolutionMode)
+            }
+            data-testid="screenshare_resolution"
+          >
+            {preset === "low" && <option value="low">720p</option>}
+            <option value="auto">
+              {t("screen_share_options.resolution_auto")}
+            </option>
+            <option value="native">
+              {t("screen_share_options.resolution_native")}
+            </option>
+            <option value="1440p">1440p</option>
+            <option value="1080p">1080p</option>
+          </select>
+        )}
+      </Field>
+      <Field label={t("screen_share_options.framerate")}>
+        {(id) => (
+          <select
+            id={id}
+            value={FRAMERATE_CHOICES.includes(framerate) ? framerate : "custom"}
+            onChange={(e) => onFramerate(Number(e.target.value))}
+            data-testid="screenshare_framerate"
+          >
+            {FRAMERATE_CHOICES.map((fps) => (
+              <option key={fps} value={fps}>
+                {fps === 0
+                  ? t("screen_share_options.framerate_auto", {
+                      fps: presetFramerate,
+                    })
+                  : t("screen_share_options.summary_fps", { fps })}
+              </option>
+            ))}
+            {!FRAMERATE_CHOICES.includes(framerate) && (
+              <option value="custom" disabled>
+                {t("screen_share_options.summary_fps", { fps: framerate })}
+              </option>
+            )}
+          </select>
+        )}
+      </Field>
+    </div>
+  );
+};
+
+/**
  * What a screen share is asked before it starts: what it is of (which decides
  * how it is encoded), how large and how often it is sent, and where its
  * sound comes from. Two columns where there is room for them, one scroll for
@@ -240,7 +308,6 @@ export const ScreenShareDialog: FC<Props> = ({ open, onDismiss, onShare }) => {
       const value = Number(e.target.value);
       set(Number.isFinite(value) ? Math.max(0, Math.min(max, value)) : 0);
     };
-  const presetFramerate = effectiveFramerate(preset, 0);
   return (
     <Modal
       title={t("screen_share_options.title")}
@@ -277,60 +344,13 @@ export const ScreenShareDialog: FC<Props> = ({ open, onDismiss, onShare }) => {
                 </button>
               ))}
             </div>
-            <div className={styles.pair}>
-              <Field label={t("screen_share_options.resolution")}>
-                {(id) => (
-                  <select
-                    id={id}
-                    value={preset === "low" ? "low" : resolution}
-                    disabled={preset === "low"}
-                    onChange={(e) =>
-                      setResolution(e.target.value as ScreenShareResolutionMode)
-                    }
-                  >
-                    {preset === "low" && <option value="low">720p</option>}
-                    <option value="auto">
-                      {t("screen_share_options.resolution_auto")}
-                    </option>
-                    <option value="native">
-                      {t("screen_share_options.resolution_native")}
-                    </option>
-                    <option value="1440p">1440p</option>
-                    <option value="1080p">1080p</option>
-                  </select>
-                )}
-              </Field>
-              <Field label={t("screen_share_options.framerate")}>
-                {(id) => (
-                  <select
-                    id={id}
-                    value={
-                      FRAMERATE_CHOICES.includes(customFramerate)
-                        ? customFramerate
-                        : "custom"
-                    }
-                    onChange={(e) => setCustomFramerate(Number(e.target.value))}
-                  >
-                    {FRAMERATE_CHOICES.map((fps) => (
-                      <option key={fps} value={fps}>
-                        {fps === 0
-                          ? t("screen_share_options.framerate_auto", {
-                              fps: presetFramerate,
-                            })
-                          : t("screen_share_options.summary_fps", { fps })}
-                      </option>
-                    ))}
-                    {!FRAMERATE_CHOICES.includes(customFramerate) && (
-                      <option value="custom" disabled>
-                        {t("screen_share_options.summary_fps", {
-                          fps: customFramerate,
-                        })}
-                      </option>
-                    )}
-                  </select>
-                )}
-              </Field>
-            </div>
+            <QualityPair
+              preset={preset}
+              resolution={resolution}
+              framerate={customFramerate}
+              onResolution={setResolution}
+              onFramerate={setCustomFramerate}
+            />
             <details className={styles.advanced}>
               <summary>{t("screen_share_options.advanced")}</summary>
               <Field
@@ -464,6 +484,79 @@ const ROTATION_CHOICES: (ShareRotation | "auto")[] = [
   ...SHARE_ROTATIONS,
 ];
 
+/**
+ * How the share that is on is sent, changed while it runs: the presets, the
+ * size and the frame rate, as the share dialog has them. The viewers keep
+ * watching; the share dialog keeps its own choices for the next share.
+ */
+const LiveQualityControl: FC<{ live: LiveShareControls }> = ({ live }) => {
+  const { t } = useTranslation();
+  const labelId = useId();
+  const hintId = useId();
+  const quality = live.quality;
+  if (quality === undefined) return null;
+  const labels: Record<ScreenSharePreset, string> = {
+    sharp: t("screen_share_options.preset_sharp"),
+    motion: t("screen_share_options.preset_motion"),
+    low: t("screen_share_options.preset_low"),
+  };
+  const hints: Record<ScreenSharePreset, string> = {
+    sharp: t("screen_share_options.preset_sharp_hint"),
+    motion: t("screen_share_options.preset_motion_hint"),
+    low: t("screen_share_options.preset_low_hint"),
+  };
+  const failed = live.error === "quality";
+  const note = failed
+    ? t("screen_share_options.quality_failed")
+    : live.qualityLimit !== undefined
+      ? t("screen_share_options.quality_limited", { fps: live.qualityLimit })
+      : t("screen_share_options.quality_live_hint");
+  return (
+    <section
+      className={styles.section}
+      data-testid="share_quality"
+      aria-busy={live.qualityBusy}
+    >
+      <h3 id={labelId}>{t("screen_share_options.quality")}</h3>
+      <div
+        className={styles.segments}
+        role="radiogroup"
+        aria-labelledby={labelId}
+        aria-describedby={hintId}
+      >
+        {PRESETS.map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={quality.preset === value}
+            onClick={() => live.setQuality({ preset: value })}
+            data-testid={`share_quality_${value}`}
+          >
+            {labels[value]}
+          </button>
+        ))}
+      </div>
+      <p className={styles.hint}>{hints[quality.preset]}</p>
+      <QualityPair
+        preset={quality.preset}
+        resolution={quality.resolution}
+        framerate={quality.framerate}
+        onResolution={(resolution) => live.setQuality({ resolution })}
+        onFramerate={(framerate) => live.setQuality({ framerate })}
+      />
+      <p
+        id={hintId}
+        className={styles.hint}
+        data-warning={failed}
+        data-testid="share_quality_note"
+      >
+        {note}
+      </p>
+    </section>
+  );
+};
+
 /** The turn of a shared screen whose picture reaches the others sideways. */
 const RotationControl: FC<{ live: LiveShareControls }> = ({ live }) => {
   const { t } = useTranslation();
@@ -525,7 +618,8 @@ const RotationControl: FC<{ live: LiveShareControls }> = ({ live }) => {
 
 /**
  * A share that is on, to change while it runs: another window or screen
- * in its place (the viewers keep watching), a screen's turn, and its audio.
+ * in its place (the viewers keep watching), a screen's turn, its quality
+ * and its audio.
  * The first share's audio is the share settings'; a further one's is the
  * system's or none.
  */
@@ -591,6 +685,7 @@ export const EditStreamDialog: FC<
                 {live.canRotate && <RotationControl live={live} />}
               </section>
             )}
+            {live && <LiveQualityControl live={live} />}
             <section className={styles.section}>
               <h3>{t("screen_share_options.audio")}</h3>
               {share === 1 ? (

@@ -13,6 +13,8 @@ import {
   ParticipantEvent,
   type Room as LivekitRoom,
   Track,
+  type TrackPublishOptions,
+  type VideoEncoding,
 } from "livekit-client";
 import { type Logger } from "matrix-js-sdk/lib/logger";
 
@@ -22,6 +24,7 @@ import {
   type MediaSource,
   type PublishRequest,
   type ScreenShareAudioSource,
+  type ScreenShareCaptureResult,
 } from "../../media-api";
 import { livekitSources, mediaSources } from "./LivekitMediaTrack";
 import {
@@ -37,6 +40,7 @@ import {
   screenShareAudioPublishOptions,
   screenShareCaptureOptions,
   screenSharePublishOptions,
+  screenShareTrackConstraints,
   systemAudioCaptureOptions,
   videoCaptureOptions,
   videoPublishOptions,
@@ -484,6 +488,75 @@ export class Publisher {
         });
       }
     }
+    if (request.capture !== undefined && isVideo(current))
+      rememberShareEncoding(
+        current,
+        this.sharePublication("screenShare", share),
+        options,
+      );
+  }
+
+  /**
+   * Changes how the screen share that is on is captured and encoded, on the
+   * same publication: viewers keep watching. The capture is given the size
+   * and frame rate of the request's settings (Chromium reconfigures a
+   * screen's or a window's capture for them, up and down), its content hint
+   * changes, and its encoding follows (bitrate, frame rate, scale, and what
+   * gives way first). Resolves with what the capture gives now; where it does
+   * not follow, only a new capture of the source gives more (see
+   * {@link changeScreenShareSource}). Rejects where nothing is shared.
+   */
+  public async changeScreenShareQuality(
+    request: ScreenShareRequest,
+  ): Promise<ScreenShareCaptureResult> {
+    const share = shareOfRequest(request);
+    const publication = this.sharePublication("screenShare", share);
+    const track = publication?.track;
+    if (!isVideo(track)) throw new Error("There is no screen share to change");
+    const capture = request.capture;
+    const capturing = track.mediaStreamTrack;
+    let followed = true;
+    try {
+      await capturing.applyConstraints(screenShareTrackConstraints(capture));
+    } catch (e) {
+      this.logger.warn("The screen share's capture refused the change", e);
+      followed = false;
+    }
+    const settings = capturing.getSettings();
+    const asked = capture?.resolution?.frameRate ?? capture?.maxFramerate;
+    if (
+      asked !== undefined &&
+      settings.frameRate !== undefined &&
+      settings.frameRate < asked - 1
+    )
+      followed = false;
+    // A rotation's output is what is sent, and what the encoder is told of
+    const hint = capture?.contentHint;
+    if (hint !== undefined)
+      for (const sent of [capturing, track.getProcessor()?.processedTrack])
+        if (sent !== undefined && "contentHint" in sent)
+          sent.contentHint = hint;
+    const options = screenSharePublishOptions(capture, settings);
+    const encoding = options?.screenShareEncoding;
+    if (encoding !== undefined)
+      await reencodeScreenShare(track, encoding).catch((e: unknown) => {
+        this.logger.error("Failed to re-encode the screen share", e);
+      });
+    if (options?.degradationPreference !== undefined)
+      await track
+        .setDegradationPreference(options.degradationPreference)
+        .catch((e: unknown) => {
+          this.logger.warn("Failed to set what the share gives up first", e);
+        });
+    rememberShareEncoding(track, publication, options);
+    return {
+      followed,
+      ...(settings.width !== undefined && { width: settings.width }),
+      ...(settings.height !== undefined && { height: settings.height }),
+      ...(settings.frameRate !== undefined && {
+        frameRate: settings.frameRate,
+      }),
+    };
   }
 
   /**
@@ -684,11 +757,79 @@ export class Publisher {
   }
 }
 
+/** A screen share's picture, as published. */
+function isVideo(track: LocalTrack | undefined): track is LocalVideoTrack {
+  return track !== undefined && track.kind === Track.Kind.Video;
+}
+
 /** A published track whose capture can be swapped under its publication. */
 function isReplaceable(
   track: LocalTrack | undefined,
 ): track is LocalTrack & Pick<LocalTrack, "replaceTrack"> {
   return track !== undefined && typeof track.replaceTrack === "function";
+}
+
+/**
+ * Sends a screen share at another bitrate, frame rate and scale, on every
+ * sender of it (a backup codec's too). The full layer takes the encoding; a
+ * lower one, should the share have any, keeps its scale and follows the
+ * full layer's bitrate in proportion and its frame rate.
+ */
+async function reencodeScreenShare(
+  track: LocalVideoTrack,
+  encoding: VideoEncoding,
+): Promise<void> {
+  const scale =
+    (encoding as RTCRtpEncodingParameters).scaleResolutionDownBy ?? 1;
+  const senders = [
+    track.sender,
+    ...[...track.simulcastCodecs.values()].map(({ sender }) => sender),
+  ];
+  for (const sender of senders) {
+    if (sender === undefined || sender.transport?.state === "closed") continue;
+    const params = sender.getParameters();
+    const encodings = params.encodings ?? [];
+    const full = encodings.at(-1);
+    if (full === undefined) continue;
+    const ratio =
+      full.maxBitrate !== undefined && full.maxBitrate > 0
+        ? encoding.maxBitrate / full.maxBitrate
+        : 1;
+    for (const layer of encodings) {
+      if (layer === full) {
+        layer.maxBitrate = encoding.maxBitrate;
+        layer.scaleResolutionDownBy = scale;
+      } else if (layer.maxBitrate !== undefined)
+        layer.maxBitrate = Math.round(layer.maxBitrate * ratio);
+      if (encoding.maxFramerate !== undefined)
+        layer.maxFramerate = encoding.maxFramerate;
+    }
+    await sender.setParameters(params);
+  }
+}
+
+/**
+ * Keeps a share's encoding as the one it is published with, which LiveKit
+ * applies again of its own accord: on a new capture or a rotation (a size
+ * that changed) and when it publishes the share again after a reconnection.
+ */
+function rememberShareEncoding(
+  track: LocalVideoTrack,
+  publication: LocalTrackPublication | undefined,
+  options: TrackPublishOptions | undefined,
+): void {
+  if (options === undefined) return;
+  const changed: TrackPublishOptions = {
+    ...(options.screenShareEncoding !== undefined && {
+      screenShareEncoding: options.screenShareEncoding,
+    }),
+    ...(options.degradationPreference !== undefined && {
+      degradationPreference: options.degradationPreference,
+    }),
+  };
+  track.publishOptions = { ...track.publishOptions, ...changed };
+  if (publication !== undefined)
+    publication.options = { ...publication.options, ...changed };
 }
 
 /**

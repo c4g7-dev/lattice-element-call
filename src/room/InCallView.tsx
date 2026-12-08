@@ -942,6 +942,8 @@ export const InCallView: FC<InCallViewProps> = ({
           showRingingStatus={vm.ringingStatusLocation === "tile"}
           focusable={!contentObscured}
           aria-hidden={contentObscured}
+          // A picture in a corner is too small to read into
+          zoomable={false}
         />
       );
     }
@@ -1028,11 +1030,11 @@ export const InCallView: FC<InCallViewProps> = ({
   );
   const connectedTransports = useBehavior(vm.connectedTransports$);
   // One click on a tile shows it large; another, or Escape, goes back
-  const tileFocus = useMemo<TileFocus>(
-    () => ({ toggle: vm.toggleFocusedMedia }),
-    [vm],
-  );
   const focusedMedia = useBehavior(vm.focusedMedia$);
+  const tileFocus = useMemo<TileFocus>(
+    () => ({ toggle: vm.toggleFocusedMedia, focused: focusedMedia }),
+    [vm, focusedMedia],
+  );
   const stripHasShares =
     (layout.type === "spotlight-landscape" ||
       layout.type === "spotlight-portrait") &&

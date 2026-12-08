@@ -92,10 +92,12 @@ export const ShareSplitButton: FC<Props> = ({
         <Tooltip label={label}>
           <Button
             iconOnly
-            className={styles.menuButton}
+            className={classNames(styles.menuButton, {
+              [styles.menuButtonSmall]: size === "md",
+            })}
             Icon={ChevronUpIcon}
             kind="tertiary"
-            size="lg"
+            size={size}
             aria-label={label}
             onClick={onSettings}
             data-testid="incall_screenshare_settings"
@@ -126,11 +128,12 @@ export const ShareSplitButton: FC<Props> = ({
             iconOnly
             className={classNames({
               [styles.menuButton]: true,
+              [styles.menuButtonSmall]: size === "md",
               [styles.chevronIconOpen]: menuOpen,
             })}
             Icon={menuOpen ? ChevronUpIcon : ChevronDownIcon}
             kind="tertiary"
-            size="lg"
+            size={size}
             aria-label={menuLabel}
             data-testid="incall_screenshare_settings"
           />

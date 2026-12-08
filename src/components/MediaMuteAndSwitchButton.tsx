@@ -102,6 +102,8 @@ export interface MediaMuteAndSwitchButtonProps {
    * So toggles need to be implemented by listening here and setting the right toggle item to `enabled`
    */
   onSelect?: (id: string) => void;
+  /** The size of the controls around it; smaller where the window is narrow. */
+  size?: "md" | "lg";
 }
 
 /** Id of the placeholder "Default" row, shown when the platform lists no outputs. */
@@ -145,6 +147,7 @@ export const MediaMuteAndSwitchButton: FC<MediaMuteAndSwitchButtonProps> = ({
   onDismissBackgroundImageRefusal,
   selfPreview,
   onSelect,
+  size = "lg",
 }) => {
   // Requested but not yet selected. Keyed by kind too, since Chrome uses
   // "default" for both an input and an output.
@@ -295,6 +298,7 @@ export const MediaMuteAndSwitchButton: FC<MediaMuteAndSwitchButtonProps> = ({
       }}
       disabled={isBusy || onMuteClick === undefined}
       data-testid={audioMeter ? "incall_mute" : "incall_videomute"}
+      size={size}
     />
   );
 
@@ -458,11 +462,12 @@ export const MediaMuteAndSwitchButton: FC<MediaMuteAndSwitchButtonProps> = ({
             iconOnly
             className={classNames({
               [styles.menuButton]: true,
+              [styles.menuButtonSmall]: size === "md",
               [styles.chevronIconOpen]: menuOpen,
             })}
             Icon={menuOpen ? ChevronUpIcon : ChevronDownIcon}
             kind={"tertiary"}
-            size="lg"
+            size={size}
             aria-label={optionsButtonLabel}
           />
         }

@@ -294,6 +294,10 @@
     "preset_motion_hint": "Video and games at 60 fps, with a higher bitrate.",
     "preset_sharp": "Text / sharp",
     "preset_sharp_hint": "Crisp text and interfaces at 30 fps. The resolution is never given up.",
+    "quality": "Quality",
+    "quality_failed": "The quality could not be changed, so the stream goes on as it was.",
+    "quality_limited": "What you share gives at most {{fps}} fps, so the stream is sent at that. Share it again for more.",
+    "quality_live_hint": "Changes apply at once, and viewers keep watching. The share dialog keeps its own choices for your next stream.",
     "quick_hint": "Share with the last settings",
     "resolution": "Resolution",
     "resolution_auto": "Auto (native, max 1440p)",
@@ -462,9 +466,12 @@
     "pop_out": "Open in a separate window",
     "screen_share_numbered": "{{name}}: screen {{number}}",
     "screen_share_volume": "Screen share volume",
+    "stay_on_top": "Stay on top",
     "unmute_playback": "Unmute for me",
     "volume": "Volume",
-    "waiting_for_media": "Waiting for media..."
+    "waiting_for_media": "Waiting for media...",
+    "zoom_level": "Zoomed in {{zoom}}",
+    "zoom_reset": "Reset zoom"
   },
   "watching": {
     "count_one": "{{count}} watching",

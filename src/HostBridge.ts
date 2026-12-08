@@ -202,6 +202,58 @@ export interface HostBridge {
    * host that does not know the request leaves the dialogs where they are.
    */
   overlay?: HostOverlayChannel;
+  /**
+   * The windows the call's tiles pop out into, where the host makes them
+   * real windows of its own (Lattice's desktop app): kept above the others.
+   * Absent where there is no host to ask.
+   */
+  popout?: PopoutHost;
+}
+
+/** What a host can do for the windows a tile pops out into. */
+export interface PopoutHost {
+  /** Whether it can keep a pop-out above other windows; false where it cannot say. */
+  canStayOnTop(): Promise<boolean>;
+  /**
+   * Keeps the pop-out window of that name (see `popoutWindowName`) above
+   * other windows, or lets it go back among them. Resolves with whether it
+   * is above them now; false where the host has no such window of the call's.
+   */
+  setOnTop(windowName: string, onTop: boolean): Promise<boolean>;
+}
+
+/** The widget action of the pop-out requests, a contract with the host. */
+export const POPOUT_ACTION = "io.intercom.popout";
+
+/** The pop-out windows over the widget API, for a host that answers the action. */
+export function createWidgetPopout(
+  send: (data: IWidgetApiRequestData) => Promise<unknown>,
+): PopoutHost {
+  return {
+    canStayOnTop: async () => {
+      try {
+        const reply = (await send({ op: "caps" })) as {
+          onTop?: unknown;
+        } | null;
+        return reply?.onTop === true;
+      } catch {
+        // A host that does not know the action says so with an error
+        return false;
+      }
+    },
+    setOnTop: async (windowName, onTop) => {
+      try {
+        const reply = (await send({
+          op: "on_top",
+          name: windowName,
+          on: onTop,
+        })) as { onTop?: unknown } | null;
+        return reply?.onTop === true;
+      } catch {
+        return false;
+      }
+    },
+  };
 }
 
 /** An output whose sound could be shared. */
@@ -471,6 +523,9 @@ export function createWidgetHostBridge(widget: WidgetHelpers): HostBridge {
     ),
     shareCapture: createWidgetShareCapture(async (data) =>
       widget.api.transport.send(SHARE_CAPTURE_ACTION, data),
+    ),
+    popout: createWidgetPopout(async (data) =>
+      widget.api.transport.send(POPOUT_ACTION, data),
     ),
     overlay: createWidgetOverlay(
       async (data) => widget.api.transport.send(OVERLAY_ACTION, data),

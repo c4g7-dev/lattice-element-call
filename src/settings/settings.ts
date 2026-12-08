@@ -281,6 +281,12 @@ export const screenShareAudioSource = new Setting<string>(
  * Whether a share was ever started from its dialog on this device: from then
  * on the share button starts one right away with what was chosen.
  */
+/** Whether a tile's pop-out window stays above other windows (Lattice's desktop app). */
+export const popoutStayOnTop = new Setting<boolean>(
+  "intercom-popout-stay-on-top",
+  false,
+);
+
 export const screenShareConfigured = new Setting<boolean>(
   "intercom-screen-share-configured",
   false,
