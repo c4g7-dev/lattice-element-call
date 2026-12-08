@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { type FC, type JSX, type Ref, useMemo } from "react";
+import { type FC, type JSX, type Ref, useMemo, useRef } from "react";
 import classNames from "classnames";
 
 import LogoMark from "../icons/LogoMark.svg?react";
@@ -40,6 +40,8 @@ import { type OwnShare } from "../state/CallViewModel/CallViewModel";
 import { useDialogOverHost } from "../useHostOverlay";
 import { ShareViewers } from "../tile/ShareWatch";
 import { type NamedViewer } from "../state/watching/watching";
+import { useMergedRefs } from "../useMergedRefs";
+import { useControlsFit } from "./useControlsFit";
 
 export interface AudioOutputSwitcher {
   targetOutput: string;
@@ -138,8 +140,31 @@ export const CallFooter: FC<FooterProps> = ({
   const audioOutputSwitcher = useBehavior(vm.audioOutputSwitcher$);
   const hangup = useBehavior(vm.hangup$);
   const debugTileLayout = useBehavior(vm.debugTileLayout$);
-  const buttonSize = useBehavior(vm.buttonSize$);
+  const designedButtonSize = useBehavior(vm.buttonSize$);
   const showLogo = useBehavior(vm.showLogo$);
+
+  // InterCom: the controls give way, step by step, to fit a narrow window
+  // (a phone held upright, a call in a side panel) rather than run off it
+  const footerRef = useRef<HTMLDivElement>(null);
+  const mergedRef = useMergedRefs(ref, footerRef);
+  const density = useControlsFit(
+    footerRef,
+    [
+      openSettings !== undefined,
+      toggleScreenSharing !== undefined,
+      sharingScreen,
+      shareViewers?.length ?? 0,
+      ownShares?.length ?? 0,
+      reactionIdentifier !== undefined && showModals,
+      audioOutputSwitcher !== undefined,
+      hangup !== undefined,
+      layoutSwitchVm !== undefined,
+      hideControls,
+      showLogo,
+      designedButtonSize,
+    ].join(),
+  );
+  const buttonSize = density >= 1 ? "md" : designedButtonSize;
 
   const shareDialog = useBehavior(shareDialog$);
   const shareControls = useShareControls(
@@ -170,6 +195,7 @@ export const CallFooter: FC<FooterProps> = ({
         showForScreenWidth="narrow"
         onClick={openSettings}
         data-testid="settings-bottom-center"
+        size={buttonSize}
       />,
     );
   }
@@ -279,12 +305,18 @@ export const CallFooter: FC<FooterProps> = ({
   const sharingBar = !hideControls && (ownShares?.length ?? 0) > 1;
   return (
     <div
-      ref={ref}
+      ref={mergedRef}
       data-testid="footer-container"
+      data-density={density}
       className={classNames(className, styles.footer, {
         [styles.overlay]: asOverlay,
         [styles.hidden]: !showFooter,
         [styles.withSharingBar]: sharingBar,
+        [styles.compact]: density >= 1,
+        [styles.withoutViewers]: density >= 2,
+        [styles.withoutRaiseHand]: density >= 3,
+        [styles.withoutLayout]: density >= 4,
+        [styles.withoutShare]: density >= 5,
       })}
     >
       <div className={styles.settingsLogoContainer}>

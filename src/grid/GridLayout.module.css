@@ -29,8 +29,15 @@ Please see LICENSE in the repository root for full details.
 
 .fixed > .slot {
   position: absolute;
-  inline-size: 404px;
-  block-size: 233px;
+  /* InterCom: never wider than the window leaves it, on a phone held upright
+     as anywhere: smaller, as it is, rather than cut off at the side */
+  inline-size: min(
+    404px,
+    100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 2 *
+      var(--cpd-space-3x)
+  );
+  aspect-ratio: 404 / 233;
+  block-size: auto;
   /* Ensure that spotlight tile lies within the safe area */
   inset: 0 calc(env(safe-area-inset-right) + var(--cpd-space-3x)) 0
     calc(env(safe-area-inset-left) + var(--cpd-space-3x));

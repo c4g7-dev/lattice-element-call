@@ -23,6 +23,10 @@ Please see LICENSE in the repository root for full details.
   width: 40px;
   background-color: transparent !important;
 }
+/* InterCom: beside a smaller button, where the window is narrow */
+.menuButton.menuButtonSmall {
+  width: 28px;
+}
 .itemIcon {
   color: var(--cpd-color-text-secondary);
 }
