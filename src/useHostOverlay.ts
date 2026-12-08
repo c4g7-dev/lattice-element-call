@@ -8,6 +8,7 @@ Please see LICENSE in the repository root for full details.
 import {
   type RefCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,6 +26,8 @@ import {
   overlayArm,
   overlayHidesCall,
   overlayPin,
+  OVERLAY_SETTLE_MS,
+  type HostOverlayState,
 } from "./state/hostOverlay";
 import { useRootElement } from "./RootElementContext";
 import { diag } from "./diagnostics/diag";
@@ -53,22 +56,64 @@ export function hostOverlayOf(bridge: HostBridge): HostOverlay {
 }
 
 /**
+ * Whether a dialog that has the host's window is still to wait unseen: the
+ * host has been asked, and the frame is not yet the window's size. A dialog
+ * drawn meanwhile is drawn at the centre of the call, and then, the frame
+ * grown, at the centre of the window.
+ */
+function dialogWaitsForHost(
+  state: HostOverlayState,
+  frame: OverlaySize | undefined,
+): boolean {
+  return (
+    state.phase === "opening" ||
+    (state.phase === "open" && !frameCoversWindow(state, frame))
+  );
+}
+
+/**
  * Asks the host for its whole window while a dialog is open, so that the
  * dialog is not confined to the part of the window the call has. Where the
  * host has none to give, nothing changes.
  * @param onDismiss the host's request to close the dialog (Escape pressed
  *   while the focus was not in the call)
+ * @returns whether the dialog is to wait unseen (see `intercom.css`): from
+ *   the moment it opens until the first frame that covers the host's window,
+ *   so that its first picture is in its place. Once seen it stays so until it
+ *   is closed; a host that does not grow the frame has it seen inside the
+ *   frame after a moment all the same.
  */
-export function useHostOverlay(open: boolean, onDismiss?: () => void): void {
-  const overlay = hostOverlayOf(useHostBridge());
+export function useHostOverlay(open: boolean, onDismiss?: () => void): boolean {
+  const bridge = useHostBridge();
+  const overlay = hostOverlayOf(bridge);
+  const doc = useRootElement().ownerDocument;
   const dismiss = useRef(onDismiss);
   useEffect(() => {
     dismiss.current = onDismiss;
   }, [onDismiss]);
-  useEffect(() => {
+  const [seen, setSeen] = useState(false);
+  // Before the picture is drawn, so that none is drawn of the dialog open
+  // while the host has not been asked
+  useLayoutEffect(() => {
     if (!open) return;
-    return overlay.acquire(() => dismiss.current?.());
-  }, [open, overlay]);
+    const release = overlay.acquire(() => dismiss.current?.());
+    const view = doc.defaultView;
+    const check = (): void => {
+      if (!dialogWaitsForHost(overlay.state$.value, frameSizeOf(doc)))
+        setSeen(true);
+    };
+    const subscription = overlay.state$.subscribe(check);
+    view?.addEventListener("resize", check);
+    const late = setTimeout(() => setSeen(true), OVERLAY_SETTLE_MS);
+    return (): void => {
+      clearTimeout(late);
+      subscription.unsubscribe();
+      view?.removeEventListener("resize", check);
+      release();
+      setSeen(false);
+    };
+  }, [open, overlay, doc]);
+  return open && bridge.overlay !== undefined && !seen;
 }
 
 /**

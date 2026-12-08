@@ -32,10 +32,45 @@ Please see LICENSE in the repository root for full details.
   block-size: var(--meter-icon-size);
 }
 
+/* What follows the icon: the bars, or the message in their place. Both
+   messages are laid out in the same cell as well, unseen (their text is in the
+   attributes), so that the meter is as high as the highest of the three
+   whatever it shows. The bars come first, before the microphone has answered:
+   a message that took their place made the menu grow by a line after it was
+   drawn, and a menu opened upwards then moved up by as much. */
+.body {
+  flex: 1;
+  min-inline-size: 0;
+  display: grid;
+  /* The messages wrap at the meter's width, and never widen it */
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+}
+
+.body > *,
+.body::before,
+.body::after {
+  grid-area: 1 / 1;
+}
+
+.body::before,
+.body::after {
+  visibility: hidden;
+  letter-spacing: var(--cpd-font-letter-spacing-body-sm);
+  font: var(--cpd-font-body-sm-regular);
+}
+
+.body::before {
+  content: attr(data-room-for);
+}
+
+.body::after {
+  content: attr(data-room-also-for);
+}
+
 .segments {
   /* Bars keep one size and the width decides how many; the component reads the
      sizes back from here. */
-  flex: 1;
   /* So the bars never set the menu's width. */
   contain: inline-size;
   min-inline-size: 0;

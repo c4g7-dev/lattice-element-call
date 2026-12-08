@@ -90,32 +90,42 @@ export const MicrophoneLevelMeter: FC<MicrophoneLevelMeterProps> = ({
   return (
     <div className={styles.meter}>
       <MicOnIcon className={styles.icon} aria-hidden />
-      {state.type !== "level" ? (
-        <Text size="sm" className={styles.message}>
-          {state.type === "permission-denied"
-            ? t("microphone_level.permission_denied")
-            : t("microphone_level.no_device")}
-        </Text>
-      ) : (
-        <div
-          ref={track}
-          className={styles.segments}
-          role="meter"
-          aria-label={t("microphone_level.label")}
-          aria-valuemin={0}
-          aria-valuemax={LEVEL_SCALE}
-          // The first paint's value; the effect above keeps it current.
-          aria-valuenow={state.level$.value}
-          aria-valuetext={t("microphone_level.value", {
-            level: state.level$.value,
-            max: LEVEL_SCALE,
-          })}
-        >
-          {Array.from({ length: barCount }, (_, i) => (
-            <span key={i} aria-hidden className={styles.segment} />
-          ))}
-        </div>
-      )}
+      <div
+        className={styles.body}
+        // Room for either message from the first picture on, as the bars
+        // are drawn before the microphone has answered: the menu the meter
+        // is in opens at the size it keeps, and doesn't grow by a line when
+        // a message takes the bars' place (see the stylesheet).
+        data-room-for={t("microphone_level.no_device")}
+        data-room-also-for={t("microphone_level.permission_denied")}
+      >
+        {state.type !== "level" ? (
+          <Text size="sm" className={styles.message}>
+            {state.type === "permission-denied"
+              ? t("microphone_level.permission_denied")
+              : t("microphone_level.no_device")}
+          </Text>
+        ) : (
+          <div
+            ref={track}
+            className={styles.segments}
+            role="meter"
+            aria-label={t("microphone_level.label")}
+            aria-valuemin={0}
+            aria-valuemax={LEVEL_SCALE}
+            // The first paint's value; the effect above keeps it current.
+            aria-valuenow={state.level$.value}
+            aria-valuetext={t("microphone_level.value", {
+              level: state.level$.value,
+              max: LEVEL_SCALE,
+            })}
+          >
+            {Array.from({ length: barCount }, (_, i) => (
+              <span key={i} aria-hidden className={styles.segment} />
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
