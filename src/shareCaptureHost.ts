@@ -138,6 +138,18 @@ export interface ShareCaptureHost {
    * Absent on hosts from before it.
    */
   prepareRecapture?(share?: number): Promise<boolean>;
+  /**
+   * Tells the host that this share (1 where not given) is on: its capture
+   * runs and is sent. The host arms a capture without its picker only for a
+   * share that is on. Resolves either way; absent on hosts from before it.
+   */
+  shareStarted?(share?: number): Promise<void>;
+  /**
+   * Tells the host that this share is off: stopped, its capture ended, or it
+   * failed to start. The host forgets the source picked for it, so that
+   * nothing captures it again without the picker. Resolves either way.
+   */
+  shareEnded?(share?: number): Promise<void>;
 }
 
 /** What the host is asked for to have the app of the shared window. */
@@ -304,6 +316,20 @@ export function createWidgetShareCapture(
         return reply?.armed === true;
       } catch {
         return false;
+      }
+    },
+    shareStarted: async (share) => {
+      try {
+        await send({ op: "share_started", ...shareField(share) });
+      } catch {
+        // A host from before it arms for any share it granted
+      }
+    },
+    shareEnded: async (share) => {
+      try {
+        await send({ op: "share_ended", ...shareField(share) });
+      } catch {
+        // A host from before it arms for any share it granted
       }
     },
     prepareRecapture: async (share) => {

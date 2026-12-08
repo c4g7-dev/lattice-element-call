@@ -89,6 +89,8 @@ import { type BackgroundEffectsState } from "../BackgroundEffects";
 import { serverShareBudget$ } from "../egressBudget";
 import { screenShareRequest } from "../screenShareOptions";
 import { screenShareAudioSource } from "../../settings/settings";
+import { nullHostBridge } from "../../HostBridge";
+import { type ShareCaptureHost } from "../../shareCaptureHost";
 
 initializeWidget();
 
@@ -2353,7 +2355,10 @@ describe("several shares of our own", () => {
     });
   });
 
-  function start(sharing$: BehaviorSubject<number[]>): {
+  function start(
+    sharing$: BehaviorSubject<number[]>,
+    shareCapture?: ShareCaptureHost,
+  ): {
     vm: CallViewModel;
     participation: RTCParticipation;
   } {
@@ -2368,6 +2373,7 @@ describe("several shares of our own", () => {
         vm = callViewModel;
         participation = rtcParticipation;
       },
+      shareCapture && { hostBridge: { ...nullHostBridge, shareCapture } },
     );
     return { vm: vm!, participation: participation! };
   }
@@ -2429,6 +2435,50 @@ describe("several shares of our own", () => {
       ["screenShare", 1],
       ["screenShare", 2],
     ]);
+  });
+
+  it("tells the host when each share is on and off, and when one failed to start", async () => {
+    const said: string[] = [];
+    const host: ShareCaptureHost = {
+      capabilities: vi.fn(async () =>
+        Promise.resolve({
+          platform: "linux" as const,
+          systemAudio: "none" as const,
+          appAudio: false,
+          shares: true,
+        }),
+      ),
+      prepareSystemAudio: vi.fn(async () => Promise.resolve(false)),
+      sharedSource: vi.fn(async () => Promise.resolve(undefined)),
+      shareStarted: vi.fn(async (share?: number) => {
+        said.push(`on ${share}`);
+        return Promise.resolve();
+      }),
+      shareEnded: vi.fn(async (share?: number) => {
+        said.push(`off ${share}`);
+        return Promise.resolve();
+      }),
+    };
+    const sharing$ = new BehaviorSubject<number[]>([]);
+    const { vm, participation } = start(sharing$, host);
+    await flushPromises();
+
+    sharing$.next([1]);
+    sharing$.next([1, 2]);
+    // Share 1 stopped (by the user, or its capture ended): share 2 goes on
+    sharing$.next([2]);
+    expect(said).toEqual(["on 1", "on 2", "off 1"]);
+
+    // A further share that fails to start: whatever was granted for it goes
+    vi.mocked(participation.publish).mockRejectedValueOnce(new Error("boom"));
+    vm.shareAnother$.value!();
+    await flushPromises();
+    expect(said.at(-1)).toBe("off 1");
+    vm.dismissScreenShareError();
+
+    // The call ends: every share with it
+    sharing$.next([]);
+    expect(said).toEqual(["on 1", "on 2", "off 1", "off 1", "off 2"]);
   });
 
   it("a further share has no sound of its own where the first sends the system's", async () => {

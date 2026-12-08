@@ -2354,6 +2354,12 @@ export function createCallViewModel$(
           });
           if (share > 1) followShareSound(shareScope, share);
           shareScope.onEnd(() => shareSessions.delete(share));
+          // The host arms a capture without its picker only for a share that
+          // is on, and forgets the source picked for it once it is off
+          shareCapture?.shareStarted?.(share).catch(() => undefined);
+          shareScope.onEnd(() => {
+            shareCapture?.shareEnded?.(share).catch(() => undefined);
+          });
           return {
             share,
             viewers$: shareScope.behavior(
@@ -2391,6 +2397,8 @@ export function createCallViewModel$(
       )
       .catch((e: unknown) => {
         if (share === 1) endShareAudioMix();
+        // Whatever the host granted for it is not to be used
+        shareCapture?.shareEnded?.(share).catch(() => undefined);
         shareFailed(e, "start", share);
       });
   };
