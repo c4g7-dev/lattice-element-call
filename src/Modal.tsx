@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { type FC, type ReactNode, useCallback } from "react";
+import { type FC, type ReactNode, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Root as DialogRoot,
@@ -91,9 +91,18 @@ export const Modal: FC<Props> = ({
   // Empirically, Chrome on Android can end up not matching (hover: none), but
   // still matching (pointer: coarse) :/
   const touchscreen = useMediaQuery("(hover: none) or (pointer: coarse)");
+  // Drawn, closing included: until the end of its way out
+  const [drawn, setDrawn] = useState(false);
+  const trackDrawn = useCallback(
+    (content: HTMLDivElement | null) => setDrawn(content !== null),
+    [],
+  );
   // A host that keeps the call in a part of its window gives the dialog the
-  // whole of it
-  useHostOverlay(open, onDismiss);
+  // whole of it, until it is gone: a frame made small under it while it fades
+  // out took it from the centre of the window to the centre of the call. It
+  // waits unseen until the frame has grown (see `intercom.css`), for the same
+  // reason the other way.
+  const waiting = useHostOverlay(open || drawn, onDismiss) || undefined;
   const onOpenChange = useCallback(
     (open: boolean) => {
       if (!open) onDismiss?.();
@@ -117,6 +126,7 @@ export const Modal: FC<Props> = ({
           <Drawer.Overlay
             className={classNames(overlayStyles.bg)}
             data-intercom-backdrop
+            data-intercom-waiting={waiting}
           />
           <Drawer.Content
             className={classNames(
@@ -131,9 +141,10 @@ export const Modal: FC<Props> = ({
             // Suppress the warning about there being no description; the modal
             // has an accessible title
             aria-describedby={undefined}
+            data-intercom-waiting={waiting}
             {...rest}
           >
-            <div className={styles.content}>
+            <div ref={trackDrawn} className={styles.content}>
               <div className={styles.header}>
                 <div className={styles.handle} />
                 <VisuallyHidden asChild>
@@ -177,6 +188,7 @@ export const Modal: FC<Props> = ({
           <DialogOverlay
             className={classNames(overlayStyles.bg, overlayStyles.animate)}
             data-intercom-backdrop
+            data-intercom-waiting={waiting}
             // Radix dismisses on a pointer down outside the dialog, but only
             // for event targets that are a `Node` of the window it was loaded
             // in. A host can move the dialog into another window (a Document
@@ -190,6 +202,7 @@ export const Modal: FC<Props> = ({
             // has an accessible title
             aria-describedby={undefined}
             role="dialog"
+            data-intercom-waiting={waiting}
             {...rest}
           >
             <Glass
@@ -203,7 +216,7 @@ export const Modal: FC<Props> = ({
                 { [styles.tabbed]: tabbed },
               )}
             >
-              <div className={styles.content}>
+              <div ref={trackDrawn} className={styles.content}>
                 {!hideHeader ? header : null}
                 {hideHeader ? (
                   <VisuallyHidden asChild>{titleNode}</VisuallyHidden>

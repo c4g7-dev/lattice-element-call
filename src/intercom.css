@@ -196,6 +196,16 @@ it over the fade, so that each was first drawn beside where it belongs. */
   animation-name: intercom-menu-in;
 }
 
+/* A dialog and its backdrop wait unseen, their way in not begun, from the
+moment the dialog asks for the host's window until the frame has it (see
+useHostOverlay). Drawn at once, they were drawn for a picture or two at the
+centre of the call, and then at the centre of the window, 160 px away for a
+call beside the room list. */
+[data-intercom-waiting] {
+  opacity: 0 !important;
+  animation-play-state: paused !important;
+}
+
 /* The same for a call that had no place in the host's window when the dialog
 asked for it (folded away, or not on screen; see overlayHidesCall): none of
 it is drawn while the frame covers the window, and nothing in it is laid out
