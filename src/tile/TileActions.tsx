@@ -37,6 +37,7 @@ import {
   diagnosticsOverlay as diagnosticsOverlaySetting,
   useSetting,
 } from "../settings/settings";
+import { useHostBridge } from "../HostBridge";
 
 /**
  * Whether the element is what the browser shows fullscreen, and the function
@@ -154,6 +155,7 @@ export const TileActions: FC<Props> = ({
 }) => {
   const { t } = useTranslation();
   const poppedOut = useBehavior(poppedOutIds$).has(popoutId);
+  const popoutHost = useHostBridge().popout;
   const [diagnosticsMode] = useSetting(diagnosticsOverlaySetting);
   const onSnapshot = useCallback(() => {
     const track = video?.mediaStreamTrack$.value;
@@ -180,13 +182,15 @@ export const TileActions: FC<Props> = ({
       video,
       volume,
       mirror,
+      host: popoutHost,
       labels: {
         fullscreen: t("video_tile.fullscreen"),
         mute: t("video_tile.mute_playback"),
         volume: t("video_tile.volume"),
+        stayOnTop: t("video_tile.stay_on_top"),
       },
     });
-  }, [video, popoutId, displayName, volume, mirror, t]);
+  }, [video, popoutId, displayName, volume, mirror, popoutHost, t]);
 
   if (video === undefined && volume === undefined && stopWatching === undefined)
     return null;

@@ -11,6 +11,8 @@ import { logger } from "matrix-js-sdk/lib/logger";
 
 import { type Behavior } from "../state/Behavior";
 import { diag } from "../diagnostics/diag";
+import { type PopoutHost } from "../HostBridge";
+import { popoutStayOnTop } from "../settings/settings";
 import {
   formatPlaybackVolume,
   MAX_PLAYBACK_VOLUME,
@@ -52,7 +54,17 @@ export interface PopoutOptions {
     | "togglePlaybackMuted"
   >;
   mirror?: boolean;
-  labels: { fullscreen: string; mute: string; volume: string };
+  /**
+   * The host, where it can keep the window above the others (Lattice's
+   * desktop app): the window then offers to stay on top.
+   */
+  host?: PopoutHost;
+  labels: {
+    fullscreen: string;
+    mute: string;
+    volume: string;
+    stayOnTop: string;
+  };
 }
 
 export function popoutWindowName(id: string): string {
@@ -71,8 +83,11 @@ const STYLE = `
     border-radius: 10px; opacity: 0; transition: opacity 0.15s; }
   body.active .bar, .bar:focus-within { opacity: 1; }
   button { appearance: none; border: 0; border-radius: 6px; padding: 4px 10px;
-    background: rgba(255, 255, 255, 0.1); color: inherit; font: inherit; cursor: pointer; }
+    background: rgba(255, 255, 255, 0.1); color: inherit; font: inherit; cursor: pointer;
+    white-space: nowrap; }
   button:hover { background: rgba(255, 255, 255, 0.2); }
+  button[aria-pressed="true"] { background: #e6e6e6; color: #18181b; }
+  button:focus-visible { outline: 2px solid #e6e6e6; outline-offset: 2px; }
   input[type=range] { width: 160px; accent-color: #e6e6e6; }
   output { min-width: 4ch; text-align: end; font-variant-numeric: tabular-nums; }
 `;
@@ -91,6 +106,7 @@ export function openPopout({
   video,
   volume,
   mirror = false,
+  host,
   labels,
 }: PopoutOptions): boolean {
   const existing = popouts.get(id);
@@ -215,6 +231,43 @@ export function openPopout({
 
   popouts.set(id, { window: win, close });
   openIds$.next(new Set(openIds$.value).add(id));
+
+  // Above the other windows, where the host can keep it there: offered once
+  // it says so, and as the user left it last time
+  if (host !== undefined) {
+    const name = popoutWindowName(id);
+    const onTop = doc.createElement("button");
+    onTop.type = "button";
+    onTop.textContent = labels.stayOnTop;
+    onTop.hidden = true;
+    onTop.setAttribute("aria-pressed", "false");
+    onTop.setAttribute("data-testid", "popout_stay_on_top");
+    let busy = false;
+    const setOnTop = async (on: boolean): Promise<void> => {
+      busy = true;
+      const now = await host.setOnTop(name, on).catch(() => false);
+      busy = false;
+      if (closed) return;
+      onTop.setAttribute("aria-pressed", String(now));
+      diag("popout", { action: "on_top", id, on, onTop: now });
+    };
+    onTop.addEventListener("click", () => {
+      if (busy) return;
+      const on = onTop.getAttribute("aria-pressed") !== "true";
+      // The choice is kept for the next window, as it was made
+      popoutStayOnTop.setValue(on);
+      void setOnTop(on);
+    });
+    bar.append(onTop);
+    void host
+      .canStayOnTop()
+      .catch(() => false)
+      .then((can) => {
+        if (!can || closed) return;
+        onTop.hidden = false;
+        if (popoutStayOnTop.getValue()) void setOnTop(true);
+      });
+  }
 
   subscriptions.push(
     video.mediaStreamTrack$.subscribe(
