@@ -236,6 +236,114 @@ describe("Focusing a tile in the expanded spotlight", () => {
   });
 });
 
+describe("Zooming into a share shown large", () => {
+  beforeEach(async () => {
+    await page.viewport(1200, 800);
+    document.body.setAttribute("data-element-call-root", "");
+    document.body.classList.add("cpd-theme-dark");
+  });
+
+  afterEach(() => {
+    document.body.removeAttribute("data-element-call-root");
+  });
+
+  /** The large tile showing that, and the zoom on its picture. */
+  const shownLarge = (
+    what: string,
+  ): { tile: HTMLElement; zoom: () => string; indicator: () => string } => {
+    const tile = tiles()
+      .filter((t) => label(t) === what)
+      .sort((a, b) => visibleArea(b) - visibleArea(a))[0];
+    expect(tile, `a large tile showing ${what}`).toBeDefined();
+    return {
+      tile,
+      zoom: (): string => tile.querySelector("video")?.style.transform ?? "",
+      indicator: (): string =>
+        tile.querySelector("[data-testid='share_zoom']")?.textContent ?? "",
+    };
+  };
+
+  it("zooms a focused share around the pointer, moves it with a drag, and goes back with a double click, 0 or Reset, keeping the focus", async () => {
+    const { vm } = renderCall(["Alice"]);
+    await expect.poll(large, { timeout: 5000 }).toBe("Alice's screen");
+    await settled();
+    // Not while it is only shown large: the wheel is the page's
+    let share = shownLarge("Alice's screen");
+    await userEvent.wheel(share.tile, { direction: "up", times: 3 });
+    expect(share.zoom()).toBe("");
+
+    await click("Alice's screen", "large");
+    await expect.poll(() => vm.focusedMedia$.value).not.toBe(null);
+    await settled();
+    share = shownLarge("Alice's screen");
+    await userEvent.wheel(share.tile, { direction: "up", times: 4 });
+    await expect.poll(share.zoom).toMatch(/scale\(/);
+    expect(share.indicator()).toMatch(/^\d(\.\d)?×Reset zoom$/);
+    const scale = Number(/scale\(([\d.]+)\)/.exec(share.zoom())![1]);
+    expect(scale).toBeGreaterThan(1.5);
+    expect(scale).toBeLessThanOrEqual(4);
+
+    // A drag moves the picture, and the click it ends with is the zoom's
+    const before = share.zoom();
+    const box = share.tile.getBoundingClientRect();
+    await userEvent.dragAndDrop(share.tile, share.tile, {
+      sourcePosition: { x: box.width / 2, y: box.height / 2 },
+      targetPosition: { x: box.width / 2 - 120, y: box.height / 2 - 60 },
+    });
+    await expect.poll(share.zoom).not.toBe(before);
+    expect(share.zoom()).toContain(`scale(${scale})`);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(vm.focusedMedia$.value).not.toBe(null);
+
+    // A double click: the whole picture, not full screen, and still focused
+    await userEvent.dblClick(share.tile);
+    await expect.poll(share.zoom).toBe("");
+    expect(document.fullscreenElement).toBe(null);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(vm.focusedMedia$.value).not.toBe(null);
+
+    // The keys, while it is focused
+    await userEvent.keyboard("+");
+    await expect.poll(share.zoom).toContain("scale(1.25)");
+    await userEvent.keyboard("+");
+    await expect.poll(share.indicator).toMatch(/^1\.6×/);
+    await userEvent.keyboard("-");
+    await expect.poll(share.zoom).toContain("scale(1.25)");
+    await userEvent.keyboard("0");
+    await expect.poll(share.zoom).toBe("");
+
+    // And Reset beside the zoom
+    await userEvent.wheel(share.tile, { direction: "up", times: 4 });
+    await expect.poll(share.zoom).toMatch(/scale\(/);
+    await userEvent.click(
+      share.tile.querySelector("[data-testid='share_zoom_reset']")!,
+    );
+    await expect.poll(share.zoom).toBe("");
+    expect(vm.focusedMedia$.value).not.toBe(null);
+
+    // Let go of the focus: back to the whole picture, and the wheel the page's
+    await userEvent.wheel(share.tile, { direction: "up", times: 4 });
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => vm.focusedMedia$.value).toBe(null);
+    await expect.poll(() => shownLarge("Alice's screen").zoom()).toBe("");
+  });
+
+  it("leaves a camera as it is", async () => {
+    const { vm } = renderCall(["Alice"]);
+    await expect.poll(large, { timeout: 5000 }).toBe("Alice's screen");
+    await settled();
+    await click("Bob", "small");
+    await expect.poll(large, { timeout: 5000 }).toBe("Bob");
+    await settled();
+    expect(vm.focusedMedia$.value).not.toBe(null);
+    const camera = shownLarge("Bob");
+    await userEvent.wheel(camera.tile, { direction: "up", times: 4 });
+    await userEvent.keyboard("+");
+    expect(camera.zoom()).toBe("");
+    expect(camera.indicator()).toBe("");
+  });
+});
+
 const people = ["Alice", "Bob", "Carol"].map((name) => {
   const membership = mockRtcMembership(
     `@${name.toLowerCase()}:example.org`,

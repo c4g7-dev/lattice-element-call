@@ -469,7 +469,9 @@
     "stay_on_top": "Stay on top",
     "unmute_playback": "Unmute for me",
     "volume": "Volume",
-    "waiting_for_media": "Waiting for media..."
+    "waiting_for_media": "Waiting for media...",
+    "zoom_level": "Zoomed in {{zoom}}",
+    "zoom_reset": "Reset zoom"
   },
   "watching": {
     "count_one": "{{count}} watching",
